@@ -79,3 +79,14 @@ def test_motion_climb_and_complete_lap():
     for _ in range(40):
         state = move(state, 0.5, 22.22, np.pi / 10)
     np.testing.assert_allclose(state, start, atol=1e-11)
+
+
+@pytest.mark.parametrize(("kind", "point"), [("BS", None), ("VA", VA), ("SP", SP)])
+def test_particle_projection_matches_ekf_geometry_with_singular_paths(kind, point):
+    poses = np.stack((UE, UE, [*BS, 0.0, 0.0]))
+    points = None if point is None else np.stack((point, BS, UE[:3]))
+    expected, _, valid = linearize(kind, points, poses[:, None], BS)
+    actual, h, physical = linearize(kind, points, poses[:, None], BS, derivatives=False)
+    assert h is None
+    np.testing.assert_array_equal(physical, valid)
+    np.testing.assert_array_equal(actual, expected)

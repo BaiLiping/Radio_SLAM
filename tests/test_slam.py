@@ -7,15 +7,13 @@ import pytest
 from scipy.special import softmax
 from scipy.stats import multivariate_normal
 
-from radio_slam import Config, RadioSLAM, Scan
+from radio_slam import BP_FILTERS, FILTERS, Config, RadioSLAM, Scan
 from radio_slam.geometry import measurement, move, residual, wrap
 from radio_slam.simulation import demo_config, score, simulate
 from radio_slam.slam import guided_proposal, pose_moments, systematic
 
-BACKENDS = ("pmbm", "gnn-pmb", "pmb")
 
-
-@pytest.mark.parametrize("name", BACKENDS)
+@pytest.mark.parametrize("name", FILTERS)
 def test_empty_scans_time_zero_gap_and_duplicate_rejection(name):
     config = demo_config(
         particles=5,
@@ -33,7 +31,9 @@ def test_empty_scans_time_zero_gap_and_duplicate_rejection(name):
     np.testing.assert_allclose(
         initial.log_likelihoods,
         np.log(1 - config.los_probability)
-        - config.detection_probability * sum(config.initial_mass),
+        - (
+            0 if name in BP_FILTERS else config.detection_probability * sum(config.initial_mass)
+        ),
     )
     later = slam.step(Scan(124, 2.3, [], speed=3.0, turn_rate=-0.2, climb_rate=1.0))
     np.testing.assert_allclose(later.particles, move(prior, 0.3, 3.0, -0.2, 1.0))
@@ -46,8 +46,10 @@ def test_empty_scans_time_zero_gap_and_duplicate_rejection(name):
         RadioSLAM(config).step(Scan(0, 1.9, []))
 
 
-def test_direct_path_posterior_matches_analytic_mixture_with_miss_and_clutter():
+@pytest.mark.parametrize("name", FILTERS)
+def test_direct_path_posterior_matches_analytic_mixture_with_miss_and_clutter(name):
     cfg = demo_config(
+        filter_name=name,
         particles=12,
         initial_candidates=1,
         motion_candidates=1,
@@ -65,8 +67,12 @@ def test_direct_path_posterior_matches_analytic_mixture_with_miss_and_clutter():
         e = slam.step(Scan(frame, frame, [z]))
         values = measurement("BS", None, e.particles, cfg.base_station)
         direct = multivariate_normal.pdf(residual(z, values), cov=slam.noise)
-        expected = (1 - pd) * cfg.clutter_density + pd * direct
-        np.testing.assert_allclose(np.exp(e.log_likelihoods), expected, rtol=1e-10)
+        # GNN keeps the most likely joint assignment. The others marginalize.
+        combine = np.maximum if name == "gnn-pmb" else np.add
+        expected = combine((1 - pd) * cfg.clutter_density, pd * direct)
+        # BP uses likelihood ratios with respect to the clutter density.
+        scale = cfg.clutter_density if name in BP_FILTERS else 1.0
+        np.testing.assert_allclose(np.exp(e.log_likelihoods) * scale, expected, rtol=1e-10)
         np.testing.assert_allclose(
             e.weights, before * expected / (before @ expected), atol=1e-12
         )
@@ -75,7 +81,7 @@ def test_direct_path_posterior_matches_analytic_mixture_with_miss_and_clutter():
             np.testing.assert_array_equal(poses, e.particles)
 
 
-@pytest.mark.parametrize("name", BACKENDS)
+@pytest.mark.parametrize("name", FILTERS)
 def test_reobserved_scatterer_corrects_pose_without_any_direct_path(name):
     c = Config(
         base_station=(0, 0, 4),
@@ -170,8 +176,9 @@ def test_circular_heading():
     assert cov[3, 3] == pytest.approx(0.04**2)
 
 
-def test_demo_does_not_consume_reference_and_scores_by_source_frame():
-    c = demo_config(particles=8)
+@pytest.mark.parametrize("name", FILTERS)
+def test_demo_does_not_consume_reference_and_scores_by_source_frame(name):
+    c = demo_config(filter_name=name, particles=8)
     scans, truth = simulate(c, frames=3)
     assert tuple(truth.states) == (1, 2, 3) and scans[0].time_s == 0.5
     first = RadioSLAM(c, seed=5)
@@ -194,8 +201,9 @@ def test_demo_does_not_consume_reference_and_scores_by_source_frame():
         )
 
 
-def test_default_lap_estimates_route_and_map():
-    cfg = demo_config()
+@pytest.mark.parametrize("name", ["pmbm", *BP_FILTERS])
+def test_default_lap_estimates_route_and_map(name):
+    cfg = demo_config(filter_name=name)
     scans, truth = simulate(cfg)
     slam = RadioSLAM(cfg, seed=123)
     estimates = [slam.step(s) for s in scans]
@@ -209,7 +217,15 @@ def test_default_lap_estimates_route_and_map():
         assert e.weights.sum() == pytest.approx(1)
         assert 1 - 1e-9 <= e.effective_particles <= cfg.particles + 1e-9
         assert np.linalg.eigvalsh(e.covariance).min() >= -1e-10
-        assert 1 <= min(e.hypothesis_counts) <= max(e.hypothesis_counts) <= cfg.max_hypotheses
+        if name in BP_FILTERS:
+            assert e.bp_association is not None
+            assert e.converged
+            np.testing.assert_array_equal(e.hypothesis_counts, 0)
+        else:
+            assert e.bp_association is None
+            assert (
+                1 <= min(e.hypothesis_counts) <= max(e.hypothesis_counts) <= cfg.max_hypotheses
+            )
         for landmark in e.landmarks:
             assert 0 < landmark.existence <= 1
             assert sum(m.probability for m in landmark.modes) == pytest.approx(1)
@@ -217,8 +233,10 @@ def test_default_lap_estimates_route_and_map():
                 assert np.linalg.eigvalsh(mode.state.covariance).min() >= -1e-10
 
 
-def test_vertical_motion_and_offset_base_station_are_observable():
+@pytest.mark.parametrize("name", FILTERS)
+def test_vertical_motion_and_offset_base_station_are_observable(name):
     cfg = Config(
+        filter_name=name,
         base_station=(3.0, -6.0, 25.0),
         initial_mean=(40.0, 20.0, 8.0, 0.45, 2.0),
         initial_std=(0.0, 0.0, 3.0, 0.0, 0.0),
@@ -240,10 +258,12 @@ def test_vertical_motion_and_offset_base_station_are_observable():
     assert e.mean[2] == pytest.approx(8.8, abs=0.2)
 
 
-def test_motion_proposal_samples_each_ancestor_and_corrects_weights():
+@pytest.mark.parametrize("name", FILTERS)
+def test_motion_proposal_samples_each_ancestor_and_corrects_weights(name):
     from radio_slam.radio import map_guide
 
     cfg = demo_config(
+        filter_name=name,
         particles=5,
         initial_candidates=4,
         motion_candidates=7,
@@ -260,7 +280,7 @@ def test_motion_proposal_samples_each_ancestor_and_corrects_weights():
     candidates = np.repeat(move(slam.particles, 0.5, scan.speed, scan.turn_rate), 7, axis=0)
     candidates += rng.normal(size=candidates.shape) * cfg.process_std * np.sqrt(0.5)
     candidates[:, 3] = wrap(candidates[:, 3])
-    guide = map_guide(cfg, candidates, slam.maps, scan, scan.covariance)
+    guide = map_guide(cfg, candidates, slam.proposal_tracks, scan, scan.covariance)
     assert guide.shape == (5, 7)
     assert np.max(np.ptp(guide, axis=1)) > 1.0
     q = 0.9 * softmax(guide, axis=1) + 0.1 / 7
@@ -275,8 +295,9 @@ def test_motion_proposal_samples_each_ancestor_and_corrects_weights():
     )
 
 
-def test_reporting_threshold_never_changes_map_or_pose_recursion():
-    cfg = demo_config(particles=6, initial_candidates=4, motion_candidates=4)
+@pytest.mark.parametrize("name", FILTERS)
+def test_reporting_threshold_never_changes_map_or_pose_recursion(name):
+    cfg = demo_config(filter_name=name, particles=6, initial_candidates=4, motion_candidates=4)
     scans, _ = simulate(cfg, frames=5)
     low = RadioSLAM(replace(cfg, extraction_threshold=0.01), seed=22)
     high = RadioSLAM(replace(cfg, extraction_threshold=0.99), seed=22)

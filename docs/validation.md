@@ -22,12 +22,15 @@ from a reobserved scatterer without a direct path.
 ## Paired 40-scan experiments
 
 Each row aggregates 30 synthetic laps, seeds 300–329, with filter seeds
-1300–1329. The six cases use the same scans for each seed.
-There are 64 particles. The motion baseline integrates the controls from
+1300–1329. The eight cases use the same scans for each seed.
+There are 64 receiver particles. BP-PF also uses 128 landmark particles per
+type per track. The motion baseline integrates the controls from
 the prior mean. Direct-path localization considers every measurement as a
 possible direct path, with no landmarks or spatial clutter model. The PMBM
 prior-sampling case draws one proposal from the prior or motion transition.
-The other filters use guided sampling.
+The other filters use guided sampling. Both BP modes use one association
+graph per scan and initialize their shared map from the full set of prior
+candidates.
 
 Position, heading and clock entries are root mean squared errors over
 1,200 estimates. VA and SP are root mean squared **final-scan 3D GOSPA**
@@ -47,16 +50,30 @@ scatterers. Correct counts alone do not guarantee accurate locations.
 | PMBM | 0.689 | 0.353 | 0.396 | 3.499 | 2.904 | 28/30 |
 | GNN-PMB | 0.685 | 0.348 | 0.396 | 3.488 | 2.895 | 28/30 |
 | PMB | 0.683 | 0.346 | 0.393 | 3.475 | 2.890 | 28/30 |
+| BP-EKF | 0.665 | 0.360 | 0.372 | 3.284 | 2.910 | 28/30 |
+| BP-PF | 0.758 | 0.363 | 0.438 | 3.525 | 3.006 | 28/30 |
 
-PMBM reported one fewer scatterer on seed 301 and one fewer virtual anchor
-on seed 302. No PMB scan reached the belief propagation iteration limit.
-The small differences among the three guided filters on this layout do
-not establish an overall ranking. Tests on recorded radio data and more
-complex propagation would be needed for field performance estimates.
+Both BP modes and PMBM reported one fewer scatterer on seed 301 and one
+fewer virtual anchor on seed 302. All PMB, BP-EKF and BP-PF association
+graphs converged within their iteration limits. These results cover one
+synthetic layout with fixed receiver height. Particle sampling, visibility,
+clutter and measurement uncertainty all affect the errors. Recorded data
+and other layouts would be needed to assess field performance.
+
+### What the BP checks cover
+
+The [small-graph tests](../tests/test_bp.py) enumerate a direct path and a
+scatterer competing for the same observation. They independently check the
+incoming messages, the receiver weights and the existence update. A second
+check sums every receiver and landmark particle pair with different cloud
+sizes, a visibility cutoff and correlated measurement noise. The
+[replay checks](../tests/test_replay.py) exercise the same file format and
+source frame IDs across all five backends.
 
 ## Reproduce the results
 
-The recorded trials used Python 3.12.3, NumPy 2.5.5 and SciPy 1.18.1.
+The recorded trials used Python 3.12.3, NumPy 2.5.5, SciPy 1.18.1 and the
+RFS_Filters and BP_Filters 1.1 revisions pinned in [pyproject.toml](../pyproject.toml).
 Floating-point libraries and random-number generators can affect assignment
 ties, particle ancestry and later estimates. Run from the repository root
 after [installation](../README.md#run-a-lap).
@@ -81,6 +98,9 @@ radio-slam convert-matlab --input data/paths.mat --variable paths \
 radio-slam replay --config examples/lap.json --scans data/paths.jsonl \
   --output results/from-matlab --plot
 ```
+
+Use `--filter bp-pf` or `--filter bp-ekf` on the replay command to process
+the same JSONL observations with the shared-map filter.
 
 The converter reads only the named variable. It transposes each 5 × M
 matrix into M paths, preserves empty cells and keeps all source frames.

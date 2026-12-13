@@ -7,12 +7,12 @@ from pathlib import Path
 
 import numpy as np
 
-from radio_slam import RadioSLAM
+from radio_slam import FILTERS, RadioSLAM
 from radio_slam.geometry import move, wrap
 from radio_slam.io import write_csv
 from radio_slam.simulation import demo_config, score, simulate
 
-CASES = ("motion", "direct", "pmbm-prior", "pmbm", "gnn-pmb", "pmb")
+CASES = ("motion", "direct", "pmbm-prior", *FILTERS)
 
 
 def rms(values):

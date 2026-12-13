@@ -4,7 +4,12 @@ from dataclasses import dataclass
 from numbers import Integral, Real
 
 import numpy as np
+from bp_filters.util.association import Association
 from rfs_filters.util.gaussian import Gaussian
+
+RFS_FILTERS = ("pmbm", "gnn-pmb", "pmb")
+BP_FILTERS = ("bp-ekf", "bp-pf")
+FILTERS = RFS_FILTERS + BP_FILTERS
 
 
 @dataclass(frozen=True)
@@ -45,6 +50,10 @@ class Config:
     existence_threshold: float = 1e-4
     extraction_threshold: float = 0.5
     resample_ratio: float = 0.5
+    # BP runs one graph per scan, with its own landmark representation.
+    bp_landmark_particles: int = 128
+    bp_max_iterations: int = 1000
+    bp_tolerance: float = 1e-8
 
     def __post_init__(self):
         for name, size in (
@@ -73,8 +82,14 @@ class Config:
             raise ValueError("motion_candidates must be a positive integer")
         if not any(self.initial_std) and not any(self.process_std):
             raise ValueError("Specify uncertainty in the prior or motion")
-        if self.filter_name not in ("pmbm", "gnn-pmb", "pmb"):
-            raise ValueError("Choose pmbm, gnn-pmb or pmb")
+        if self.filter_name not in FILTERS:
+            raise ValueError(f"Choose one of {', '.join(FILTERS)}")
+        if type(self.bp_landmark_particles) is not int or self.bp_landmark_particles < 2:
+            raise ValueError("bp_landmark_particles must be an integer of at least two")
+        if type(self.bp_max_iterations) is not int or self.bp_max_iterations < 1:
+            raise ValueError("bp_max_iterations must be a positive integer")
+        if not 0 < self.bp_tolerance < np.inf:
+            raise ValueError("bp_tolerance must be positive and finite")
         if type(self.max_hypotheses) is not int or self.max_hypotheses < 1:
             raise ValueError("max_hypotheses must be a positive integer")
         if not np.isfinite(self.initial_time) or not 0 < self.clutter_density < np.inf:
@@ -196,3 +211,6 @@ class Estimate:
     ancestors: np.ndarray | None
     hypothesis_counts: np.ndarray
     converged: bool
+    # One row per predicted landmark. None in row zero denotes the known station.
+    bp_labels: tuple[tuple[int, int] | None, ...] = ()
+    bp_association: Association | None = None

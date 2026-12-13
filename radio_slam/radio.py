@@ -1,4 +1,4 @@
-"""Local radio likelihoods for the RFS_Filters association routines.
+"""Radio likelihoods shared by conditional and marginal landmark maps.
 
 All calculations condition on candidate UE poses. Birth fitting is batched
 over particles and unlabelled observations. Repeated hits are batched over
@@ -66,6 +66,16 @@ def thin_poisson(models, predicted, params: PMBParameters):
     }
 
 
+def scatterer_visibility(config, poses):
+    """Fraction of the unseen 3D scatterer prior visible to each receiver pose."""
+    if config.scatterer_range is None:
+        return np.ones(len(poses))
+    variance = config.prior_std[1] ** 2
+    displacement = poses[:, :3] - config.base_station
+    nc = np.sum(displacement**2, axis=1) / variance
+    return np.clip(chndtr(config.scatterer_range**2 / variance, 3, nc), 0, 1)
+
+
 def poisson_step(config, models, previous, initial, poses, params):
     """Return predicted and thinned Poisson maps, and expected detection counts.
 
@@ -79,10 +89,7 @@ def poisson_step(config, models, previous, initial, poses, params):
         count = config.detection_probability * sum(c.weight for c in prior.values())
         return (prior,) * len(poses), (posterior,) * len(poses), np.full(len(poses), count)
 
-    variance = config.prior_std[1] ** 2
-    displacement = poses[:, :3] - config.base_station
-    nc = np.sum(displacement**2, axis=1) / variance
-    visible = np.clip(chndtr(config.scatterer_range**2 / variance, 3, nc), 0, 1)
+    visible = scatterer_visibility(config, poses)
     predicted, missed, detected_mass = [], [], np.empty(len(poses))
     for i, old in enumerate(previous):
         prior = predict_poisson(models, old, initial)
@@ -158,40 +165,51 @@ def _box_clutter(config, means, covariances, log_volume):
     return rate * np.prod(inside, axis=-1) * np.exp(log_volume)
 
 
-def first_detections(config, poisson, poses, scan, noise):
-    """Return one new-or-clutter factor per path and one candidate per unused hit."""
-    shape = (len(poses), len(scan.measurements))
-    evidence = np.zeros(shape)
-    clutter = np.full(shape, config.clutter_density, dtype=float)
-    newborn = [{} for _ in poses]
+def birth_fits(config, priors, poses, scan, noise):
+    """Fit each mark once. Return clutter and unnormalized per-pose birth densities."""
+    clutter = np.full((len(poses), len(scan.measurements)), config.clutter_density, dtype=float)
     fits = {}
     for kind in KINDS:
-        # All particles use the same diffuse spatial density, but survival
-        # and previous fields of view can leave different Poisson masses.
-        component = next((p[kind] for p in poisson if kind in p), None)
+        prior = priors.get(kind)
         spatial_clutter = (
             kind == "SP" and config.clutter_box is not None and config.box_clutter_rate > 0
         )
-        if not shape[1] or (
-            not spatial_clutter and (component is None or not config.detection_probability)
+        if not len(scan.measurements) or (
+            not spatial_clutter and (prior is None or not config.detection_probability)
         ):
             continue
-        prior = (
-            component.state
-            if component is not None
-            else Gaussian(np.asarray(config.base_station), np.eye(3) * config.prior_std[1] ** 2)
-        )
+        if prior is None:
+            state = Gaussian(
+                np.asarray(config.base_station), np.eye(3) * config.prior_std[1] ** 2
+            )
+            masses = np.zeros(len(poses))
+        else:
+            state, masses = prior
         density, means, covariances, log_volume = _fit_birth(
-            kind, prior, poses, scan.measurements, config.base_station, noise
+            kind, state, poses, scan.measurements, config.base_station, noise
         )
         if spatial_clutter:
             clutter += _box_clutter(config, means, covariances, log_volume)
-        masses = np.array([p[kind].weight if kind in p else 0.0 for p in poisson])
         intensity = masses[:, None] * config.detection_probability * density
         if kind == "SP" and config.scatterer_range is not None:
             distance = np.linalg.norm(means - poses[:, None, :3], axis=-1)
             intensity[distance > config.scatterer_range] = 0.0
         fits[kind] = intensity, means, covariances
+    return clutter, fits
+
+
+def first_detections(config, poisson, poses, scan, noise):
+    """Return one new-or-clutter factor per path and one candidate per unused hit."""
+    priors = {}
+    for kind in KINDS:
+        component = next((p[kind] for p in poisson if kind in p), None)
+        if component is not None:
+            masses = np.array([p[kind].weight if kind in p else 0.0 for p in poisson])
+            priors[kind] = component.state, masses
+    clutter, fits = birth_fits(config, priors, poses, scan, noise)
+    evidence = np.zeros_like(clutter)
+    newborn = [{} for _ in poses]
+    for intensity, _, _ in fits.values():
         evidence += intensity
     total = evidence + clutter
     existence = evidence / total
@@ -299,20 +317,20 @@ def alternatives(config: Config, poses, tracks, scan: Scan, noise):
     return choices
 
 
-def map_guide(config, poses, parents, scan, noise):
+def map_guide(config, poses, tracks_by_pose, scan, noise):
     """Approximate scan probabilities for proposal selection only.
 
     Use the most likely history, existence decision and mark per track. Keep
     the landmark covariance linearization fixed at the predicted position
     within a group of process draws. The full association is performed
-    by the RFS backend after the importance-corrected selection.
+    by the selected backend after the importance-corrected selection.
     """
     groups = defaultdict(list)
-    for i, history in enumerate(parents):
-        for track in history[0].tracks:
+    for i, tracks in enumerate(tracks_by_pose):
+        for track in tracks:
             if track.label is not None and track.existence > 0.5:
                 groups[track.best.kind].append((i, track))
-    poses = poses.reshape(len(parents), -1, 5)
+    poses = poses.reshape(len(tracks_by_pose), -1, 5)
     guide = np.zeros(poses.shape[:2])
     for kind, group in groups.items():
         rows = [i for i, _ in group]

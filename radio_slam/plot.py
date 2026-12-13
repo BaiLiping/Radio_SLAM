@@ -93,12 +93,15 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
     route = fig.add_subplot(grid[:, 0])
     top, bottom = fig.add_subplot(grid[0, 1]), fig.add_subplot(grid[1, 1])
     subtitle = "Synthetic experiment" if reference is not None else "Measurement replay"
+    population = f"{config.particles} particles"
+    if config.filter_name == "bp-pf":
+        population = f"{config.particles} UE particles   /   {config.bp_landmark_particles} per landmark type"
     fig.text(0.067, 0.928, "Radio SLAM", fontsize=22, weight="bold", color=INK)
     fig.text(
         0.069,
         0.879,
         f"{subtitle}   /   {config.filter_name.upper()}   /   "
-        f"{config.particles} particles   /   {len(estimates)} scans",
+        f"{population}   /   {len(estimates)} scans",
         fontsize=11,
         color="#455d73",
     )

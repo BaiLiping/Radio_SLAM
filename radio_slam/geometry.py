@@ -32,7 +32,17 @@ def _norm(a):
     return np.linalg.norm(a, axis=-1, keepdims=True)
 
 
-def linearize(kind, point, ue, bs):
+def _angles(direction, derivatives):
+    """Skip Cartesian Jacobians for the many pairwise BP particle projections."""
+    if derivatives:
+        value, jacobian, valid = spherical(direction)
+        return value[..., 1], value[..., 2], jacobian[..., 1:, :], valid
+    x, y, z = np.moveaxis(direction, -1, 0)
+    horizontal = np.hypot(x, y)
+    return np.arctan2(y, x), np.arctan2(z, horizontal), None, horizontal > 1e-10
+
+
+def linearize(kind, point, ue, bs, *, derivatives=True):
     """Predict paths and their Jacobians w.r.t. a static xyz landmark.
 
     Leading dimensions broadcast. A VA is the mirror image of the BS.
@@ -51,14 +61,12 @@ def linearize(kind, point, ue, bs):
         point = np.asarray(point)
         arrival = point - receiver
         offset = point - bs
-        length = _norm(arrival)
+        receiver_distance = length = _norm(arrival)
         distance = _norm(offset)
         valid = (length[..., 0] > 1e-8) & (distance[..., 0] > 1e-8)
-        dr = arrival / np.maximum(length, 1e-8)
         if kind == "SP":
             departure = np.broadcast_to(offset, arrival.shape)
             length = length + distance
-            dr = dr + offset / np.maximum(distance, 1e-8)
         else:
             denominator = np.maximum(_dot(offset, offset), 1e-16)
             factor = 2 * _dot(arrival, offset) / denominator
@@ -66,31 +74,29 @@ def linearize(kind, point, ue, bs):
             # be strictly between the image and the receiver.
             valid &= factor[..., 0] > 1.0
             departure = factor * offset - arrival
+    else:
+        raise ValueError("Expected BS, VA or SP")
+
+    az_d, el_d, d_depart, valid_depart = _angles(departure, derivatives)
+    az_a, el_a, d_arrive, valid_arrive = _angles(arrival, derivatives)
+    valid = valid & valid_depart & valid_arrive
+    predicted = np.stack(
+        (length[..., 0] + ue[..., 4], wrap(az_d), el_d, wrap(az_a - ue[..., 3]), el_a),
+        axis=-1,
+    )
+    if not derivatives:
+        return predicted, None, valid
+    if kind == "BS":
+        jacobian = np.zeros((*predicted.shape, 3))
+    else:
+        dr = arrival / np.maximum(receiver_distance, 1e-8)
+        if kind == "SP":
+            dr = dr + offset / np.maximum(distance, 1e-8)
+        else:
             gradient = 2 * (arrival + offset - factor * offset) / denominator
             derivative = (factor - 1)[..., None] * np.eye(3) + offset[..., :, None] * gradient[
                 ..., None, :
             ]
-    else:
-        raise ValueError("Expected BS, VA or SP")
-
-    depart, jac_depart, valid_depart = spherical(departure)
-    arrive, jac_arrive, valid_arrive = spherical(arrival)
-    valid = valid & valid_depart & valid_arrive
-    predicted = np.stack(
-        (
-            length[..., 0] + ue[..., 4],
-            wrap(depart[..., 1]),
-            depart[..., 2],
-            wrap(arrive[..., 1] - ue[..., 3]),
-            arrive[..., 2],
-        ),
-        axis=-1,
-    )
-    if kind == "BS":
-        jacobian = np.zeros((*predicted.shape, 3))
-    else:
-        d_depart, d_arrive = jac_depart[..., 1:, :], jac_arrive[..., 1:, :]
-        if kind == "VA":
             d_depart = d_depart @ derivative
         jacobian = np.concatenate((dr[..., None, :], d_depart, d_arrive), axis=-2)
     return predicted, np.where(valid[..., None, None], jacobian, 0.0), valid
@@ -98,7 +104,7 @@ def linearize(kind, point, ue, bs):
 
 def measurement(kind, point, ue, bs):
     """Return [range+bias, AoD az/el, AoA az/el] for a feasible radio path."""
-    value, _, valid = linearize(kind, point, ue, bs)
+    value, _, valid = linearize(kind, point, ue, bs, derivatives=False)
     if not np.all(valid):
         raise ValueError(f"Invalid or singular {kind} path geometry")
     return value

@@ -32,10 +32,14 @@ def backend(config: Config, model):
     )
 
 
-def initial_map(bs):
-    """The known station takes part in the same assignment as the unknown landmarks."""
+def station(bs):
+    """The known station competes with the landmarks for radio paths."""
     anchor = Mode("BS", 1.0, Gaussian(np.array(bs, dtype=float), np.zeros((3, 3))))
-    return (Hypothesis(1.0, (Landmark(None, 1.0, (anchor,)),)),)
+    return Landmark(None, 1.0, (anchor,))
+
+
+def initial_map(bs):
+    return (Hypothesis(1.0, (station(bs),)),)
 
 
 def pmbm_update(engine, parents, choices, new_weights, newborn):

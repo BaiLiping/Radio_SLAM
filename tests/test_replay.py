@@ -7,13 +7,13 @@ from dataclasses import asdict, replace
 import numpy as np
 import pytest
 
-from radio_slam import Scan
+from radio_slam import BP_FILTERS, FILTERS, Scan
 from radio_slam.__main__ import main
 from radio_slam.io import read_config, read_scans, scan_record, write_json, write_jsonl
 from radio_slam.simulation import demo_config
 
 
-@pytest.mark.parametrize("name", ["pmbm", "gnn-pmb", "pmb"])
+@pytest.mark.parametrize("name", FILTERS)
 def test_demo_replays_from_config_and_scans_only(tmp_path, name, monkeypatch):
     demo, replay = tmp_path / "demo", tmp_path / "replay"
     main(["demo", "--frames", "4", "--particles", "6", "--filter", name, "--output", str(demo)])
@@ -52,7 +52,8 @@ def test_demo_replays_from_config_and_scans_only(tmp_path, name, monkeypatch):
         np.testing.assert_array_equal(rerun["time_s"], [0.5, 1, 1.5, 2])
 
 
-def test_replay_preserves_irregular_frames_and_full_covariance(tmp_path):
+@pytest.mark.parametrize("name", ["pmbm", *BP_FILTERS])
+def test_replay_preserves_irregular_frames_and_full_covariance(tmp_path, name):
     cfg = demo_config(particles=4)
     settings, scans = tmp_path / "config.json", tmp_path / "scans.jsonl"
     write_json(settings, dict(config=asdict(cfg), filter_seed=543))
@@ -70,7 +71,27 @@ def test_replay_preserves_irregular_frames_and_full_covariance(tmp_path):
     for array in (last.measurements, last.covariance):
         assert not array.flags.writeable
     out = tmp_path / "estimated"
-    main(["replay", "--config", str(settings), "--scans", str(scans), "--output", str(out)])
+    main(
+        [
+            "replay",
+            "--filter",
+            name,
+            "--config",
+            str(settings),
+            "--scans",
+            str(scans),
+            "--output",
+            str(out),
+        ]
+    )
+    assert read_config(out / "config.json") == (replace(cfg, filter_name=name), 543)
+    assert read_config(settings) == (cfg, 543)
+    first, last = map(json.loads, (out / "estimates.jsonl").read_text().splitlines())
+    if name in BP_FILTERS:
+        assert first["bp"]["labels"] == [None] and first["bp"]["hit"] == [[]]
+        assert len(last["bp"]["birth"]) == len(last["bp"]["unused"]) == 2
+    else:
+        assert "bp" not in first and "bp" not in last
     with np.load(out / "particles.npz") as result:
         np.testing.assert_array_equal(result["frame_id"], [0, 200])
         np.testing.assert_array_equal(result["time_s"], [0, 2.4])
@@ -145,6 +166,10 @@ def test_bad_scan(invalid):
         {"clutter_density": 0.0},
         {"initial_std": (0,) * 5, "process_std": (0,) * 5},
         {"max_hypotheses": 0},
+        {"bp_max_iterations": 0},
+        {"bp_landmark_particles": 1},
+        {"bp_tolerance": 0},
+        {"bp_tolerance": np.inf},
     ],
 )
 def test_bad_config(invalid):
@@ -239,3 +264,41 @@ def test_matlab_conversion_rejects_bad_column_layout(tmp_path):
         list(matlab_scans(source, variable="paths", first_time=0, period=1))
     with pytest.raises(ValueError, match="No measurement variable"):
         list(matlab_scans(source, first_time=0, period=1))
+
+
+def test_bp_iteration_limit_and_particle_budget_are_saved_and_reported(tmp_path, capsys):
+    out = tmp_path / "limited"
+    main(
+        [
+            "demo",
+            "--filter",
+            "bp-pf",
+            "--particles",
+            "6",
+            "--frames",
+            "4",
+            "--initial-candidates",
+            "4",
+            "--motion-candidates",
+            "4",
+            "--bp-landmark-particles",
+            "13",
+            "--bp-max-iterations",
+            "1",
+            "--bp-tolerance",
+            "1e-12",
+            "--output",
+            str(out),
+        ]
+    )
+    assert "bp-pf association reached its iteration limit" in capsys.readouterr().out
+    cfg, _ = read_config(out / "config.json")
+    assert cfg.bp_landmark_particles == 13 and cfg.bp_max_iterations == 1
+    assert cfg.bp_tolerance == 1e-12
+    rows = list(csv.DictReader((out / "trajectory.csv").read_text().splitlines()))
+    assert any(row["converged"] == "False" and row["bp_iterations"] == "1" for row in rows)
+    for row, e in zip(
+        rows, map(json.loads, (out / "estimates.jsonl").read_text().splitlines()), strict=True
+    ):
+        assert int(row["bp_iterations"]) == e["bp"]["iterations"]
+        assert bool(row["converged"] == "True") == e["converged"]

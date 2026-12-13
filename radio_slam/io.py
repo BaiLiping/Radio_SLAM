@@ -65,7 +65,7 @@ def read_scans(path):
 
 
 def estimate_record(e):
-    return dict(
+    record = dict(
         frame_id=e.frame_id,
         time_s=e.time_s,
         mean=e.mean.tolist(),
@@ -90,6 +90,18 @@ def estimate_record(e):
             for track in e.landmarks
         ],
     )
+    if e.bp_association is not None:
+        graph = e.bp_association
+        record["bp"] = dict(
+            labels=e.bp_labels,
+            miss=graph.miss.tolist(),
+            hit=graph.hit.tolist(),
+            birth=graph.birth.tolist(),
+            unused=graph.unused.tolist(),
+            to_track=graph.to_track.tolist(),
+            iterations=graph.iterations,
+        )
+    return record
 
 
 def save_results(output, config, seed, estimates):
@@ -114,6 +126,8 @@ def save_results(output, config, seed, estimates):
                 converged=e.converged,
             )
         )
+        if e.bp_association is not None:
+            rows[-1]["bp_iterations"] = e.bp_association.iterations
     write_csv(output / "trajectory.csv", rows)
     # Row t contains the posterior before resampling. The ancestor vector
     # maps the next population back to this row and is identity if skipped.

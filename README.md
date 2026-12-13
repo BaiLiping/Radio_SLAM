@@ -5,18 +5,23 @@ Estimate a moving receiver's 3D position, heading and clock bias while building 
 of radio paths**. The inputs are a known base station, an uncertain initial pose,
 motion controls and radio observations.
 
-[Radio_SLAM](radio_slam/) maintains the receiver particles and radio geometry.
-It calls [RFS_Filters](https://github.com/BaiLiping/RFS_Filters/tree/d3385123b78e9f7b09f10db572a28b0ef04fa35b)
-for Gaussian updates, Poisson births and thinning, data association, hypothesis
-reduction and GOSPA. The dependency is pinned in [pyproject.toml](pyproject.toml).
+[Radio_SLAM](radio_slam/) models the radio paths and tracks the receiver (UE)
+with particles. Choose a map backend from
+[RFS_Filters](https://github.com/BaiLiping/RFS_Filters/tree/d3385123b78e9f7b09f10db572a28b0ef04fa35b)
+or [BP_Filters 1.1](https://github.com/BaiLiping/BP_Filters/releases/tag/v1.1).
+The [package installer](pyproject.toml) fetches both at pinned Git revisions.
 
-| Map backend | Association inside each receiver particle |
-| --- | --- |
-| `pmbm` (default) | Keep the best joint assignment histories, up to 12 per particle by default. |
-| `gnn-pmb` | Keep one highest-weight joint history. |
-| `pmb` | Compute association marginals with belief propagation and reduce them to one multi-Bernoulli map. |
+| Filter | Package | How the map informs the receiver |
+| --- | --- | --- |
+| `pmbm` (default) | RFS_Filters | Score each receiver particle using up to 12 joint assignment histories by default. |
+| `gnn-pmb` | RFS_Filters | Keep one highest-weight joint history per receiver particle. |
+| `pmb` | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
+| `bp-ekf` | BP_Filters | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
+| `bp-pf` | BP_Filters | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
 
-[How the filter works](docs/method.md) · [Validation and MATLAB replay](docs/validation.md) · [Tests](tests/)
+In both BP modes, the station and previously detected landmarks send evidence
+to the UE particles. A new landmark can help localize the UE on later scans.
+Resampling the receiver leaves the shared map intact.
 
 ![One 40-scan synthetic lap with a trajectory, final map, receiver errors and 3D map errors](docs/lap.png)
 
@@ -46,6 +51,21 @@ radio-slam replay --config results/lap/config.json --scans results/lap/scans.jso
   --output results/replayed --plot
 cmp results/lap/estimates.jsonl results/replayed/estimates.jsonl
 ```
+
+To compare both BP methods with PMBM on the **same observations**, override
+`--filter` on replay. The saved input files stay unchanged.
+
+```bash
+radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
+  --filter bp-ekf --output results/bp-ekf --plot
+radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
+  --filter bp-pf --bp-landmark-particles 128 --output results/bp-pf --plot
+```
+
+The same filter names work with `demo` and the Python `Config.filter_name`
+setting. For example, `radio-slam demo --filter bp-pf --particles 64 --output results/pf`
+uses 64 UE particles and the default 128 samples per landmark type. Both
+BP modes accept `--bp-max-iterations` and `--bp-tolerance`.
 
 Use a new or empty output directory for each run. Replaying a demo in the same
 environment uses only the saved configuration and scans. Reference states and
@@ -102,9 +122,9 @@ The five-channel adapter here accounts for reflections and receiver clock bias.
 
 | File | Contents |
 | --- | --- |
-| `trajectory.csv` | Frame, timestamp, pose, clock bias, map counts, effective particle count, resampling flag and BP convergence. |
-| `estimates.jsonl` | Posterior mean and covariance in `[x, y, z, heading, clock_m]` order, landmark labels, existence probabilities and conditional 3D Gaussians for each type. |
-| `particles.npz` | Pre-resampling particles, weights, log likelihoods, proposal corrections, hypothesis counts and ancestor indices. An identity row indicates unchanged ancestry. |
+| `trajectory.csv` | Frame, timestamp, pose, clock bias, map counts, effective particle count, resampling flag and association convergence. BP runs include the iteration count. |
+| `estimates.jsonl` | Posterior mean and covariance in `[x, y, z, heading, clock_m]` order, landmark labels, existence probabilities and conditional 3D means and covariances for each type. BP runs include association messages and probabilities. |
+| `particles.npz` | Pre-resampling particles, weights, log scores, proposal corrections, RFS hypothesis counts (zero for BP) and ancestor indices. An identity row indicates unchanged ancestry. |
 | `config.json` | Filter settings and random seed. |
 | `scans.jsonl`, `metrics.csv` | Demo inputs and separate truth-based scoring. Replays consume the input file directly. |
 | `overview.png` | Optional map with simulation errors or replay diagnostics. |
@@ -112,6 +132,14 @@ The five-channel adapter here accounts for reflections and receiver clock bias.
 A landmark label is the frame and zero-based observation index of its first
 detection. It has no correspondence to a simulator object ID. Each reported
 track includes the probability of each surviving physical interpretation.
+
+For BP, `estimate.bp_association` and the JSONL `bp` object describe the
+graph **before** creating or pruning tracks. Rows follow `bp_labels` (JSON
+`bp.labels`), with `None` / `null` for the station. Columns retain input path
+order. `hit` and `miss` are association probabilities. `unused` includes
+new landmarks and clutter, and `birth` gives the new-landmark share of each
+path's total probability. The [receiver update](docs/method.md#shared-map-bp)
+uses the incoming `to_track` messages.
 
 ## Development
 
