@@ -1,4 +1,4 @@
-"""Run the example or replay recorded measurements using the same filter."""
+"""Run a radio SLAM demo, compare filters or replay recorded measurements."""
 
 import argparse
 from dataclasses import replace
@@ -42,6 +42,11 @@ def run(args):
         return
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(f"Choose an empty output directory ({output} already contains data)")
+    if args.command == "compare":
+        from .comparison import compare
+
+        compare(output, trials=args.trials, first_seed=args.first_seed, jobs=args.jobs)
+        return
     if args.plot:
         from .plot import plot_results
 
@@ -129,6 +134,15 @@ def main(argv=None):
     demo.add_argument("--seed", type=int, default=7, help="Simulation seed")
     demo.add_argument("--filter-seed", type=int, default=123, help="Independent particle seed")
     demo.add_argument("--frames", type=int, default=40)
+    compare = commands.add_parser(
+        "compare", help="Compare all five filters by frame on paired synthetic laps"
+    )
+    compare.add_argument("--trials", type=int, default=30, help="Paired laps, default 30")
+    compare.add_argument("--first-seed", type=int, default=300, help="First simulation seed")
+    compare.add_argument("--jobs", type=int, default=1, help="Parallel worker processes")
+    compare.add_argument(
+        "--output", type=Path, required=True, help="New or empty result directory"
+    )
     replay = commands.add_parser("replay", help="Process unlabelled radio scans")
     replay.add_argument(
         "--config", type=Path, required=True, help="JSON with config and filter_seed"

@@ -60,6 +60,23 @@ synthetic layout with fixed receiver height. Particle sampling, visibility,
 clutter and measurement uncertainty all affect the errors. Recorded data
 and other layouts would be needed to assess field performance.
 
+### Comparing the same source frame
+
+[The frame tables](frame-results.md) show all five filters on each scan.
+For each metric, square each lap's error at frame i, average those 30
+squares and then take the square root. A row at frame i covers that single
+frame. The [full trial CSV](trial-frames.csv) contains 6,000 individual
+estimates keyed by simulation seed, filter seed, source frame, timestamp
+and filter. The independent [default demo](demo-frames.csv) has 200
+estimates from seeds 7 and 123 and is excluded from those averages.
+
+The map scores use the complete reference map, including scatterers that
+have yet to come into range. In the 30 synthetic laps the fourth scatterer
+first entered the 50 m visibility radius at frame 27 in 19 laps and frame
+28 in the other 11. All five filters had the correct counts in 15 laps at
+frame 27, 26 laps at frame 28 and 28 laps at frame 29. Visibility was
+checked from the reference trajectory after filtering.
+
 ### What the BP checks cover
 
 The [small-graph tests](../tests/test_bp.py) enumerate a direct path and a
@@ -73,7 +90,8 @@ source frame IDs across all five backends.
 ## Reproduce the results
 
 The recorded trials used Python 3.12.3, NumPy 2.5.5, SciPy 1.18.1 and the
-RFS_Filters and BP_Filters 1.1 revisions pinned in [pyproject.toml](../pyproject.toml).
+[filter revisions recorded with the original benchmark](https://github.com/BaiLiping/Radio_SLAM/blob/cfc56acb1a7c028e1b043d4d8714eeac6098996e/pyproject.toml#L14-L15).
+New installations follow BP_Filter's `main` branch.
 Floating-point libraries and random-number generators can affect assignment
 ties, particle ancestry and later estimates. Run from the repository root
 after [installation](../README.md#run-a-lap).
@@ -81,7 +99,11 @@ after [installation](../README.md#run-a-lap).
 ```bash
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 python scripts/benchmark.py --jobs 4 --output results/python-trials.csv
+radio-slam compare --jobs 4 --output results/comparison
 ```
+
+The second command regenerates the frame tables, plot and three CSV files.
+It requires the plotting extra. The two commands can run independently.
 
 ## Import a MATLAB cell vector
 

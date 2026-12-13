@@ -32,8 +32,8 @@ reflected path has two angle pairs, a clock term and an unknown physical type.
 | [Readout and scoring](../radio_slam/simulation.py) | `moment_match`, `calculate_gospa(dimensions=3)` | Aggregate by birth label and type, score the two landmark types separately. |
 
 The [BP adapter](../radio_slam/bp.py) calls the point-target association
-solver in [BP_Filters 1.1](https://github.com/BaiLiping/BP_Filters/releases/tag/v1.1).
-Both packages install from the revisions in [pyproject.toml](../pyproject.toml).
+solver in [BP_Filter](https://github.com/BaiLiping/BP_Filters).
+[Installation](../pyproject.toml) follows its `main` branch and pins RFS_Filters.
 
 The reference for the RFS formulation is Kim et al.,
 [PMBM-Based SLAM Filters in 5G mmWave Vehicular Networks](https://research.chalmers.se/publication/531946/file/531946_Fulltext.pdf),
@@ -157,12 +157,12 @@ odds `sum_k w[k] e[k,j] / κ[k,j]` for each path. The shared unseen intensity
 is thinned using the weighted mean visibility of the predicted UE cloud.
 
 Radio_SLAM constructs the selected tracker with
-[`bp_filters.make_filter`](https://github.com/BaiLiping/BP_Filters/blob/v1.1/bp_filters/filters/__init__.py)
-and calls its [`associate` method](https://github.com/BaiLiping/BP_Filters/blob/v1.1/bp_filters/filters/point.py#L99-L102)
+[`bp_filters.make_filter`](https://github.com/BaiLiping/BP_Filters/blob/main/bp_filters/filters/__init__.py)
+and calls its [`associate` method](https://github.com/BaiLiping/BP_Filters/blob/main/bp_filters/filters/point.py)
 once per scan. This entry point accepts the computed graph factors directly.
 The standalone trackers' `step` methods expect planar detections. The adapter
 handles radio geometry and the continuous 3D beliefs, and
-[BP_Filters 1.1](https://github.com/BaiLiping/BP_Filters/blob/v1.1/bp_filters/util/association.py)
+[BP_Filter](https://github.com/BaiLiping/BP_Filters/blob/main/bp_filters/util/association.py)
 solves the one-to-one assignment problem. The learned planar features in
 `ne_bp` and the multiple-return object model in `ett` are outside this model.
 

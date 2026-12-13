@@ -12,7 +12,7 @@ dependencies = [
   "numpy>=1.23",
   "scipy>=1.10",
   "rfs-filters @ git+https://github.com/BaiLiping/RFS_Filters.git@d3385123b78e9f7b09f10db572a28b0ef04fa35b",
-  "bp-filters @ git+https://github.com/BaiLiping/BP_Filters.git@a134dd3318c785f1798f7402b5db8cacc5c8c2da",
+  "bp-filters @ git+https://github.com/BaiLiping/BP_Filters.git@main",
 ]
 
 [project.optional-dependencies]

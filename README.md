@@ -8,22 +8,39 @@ motion controls and radio observations.
 [Radio_SLAM](radio_slam/) models the radio paths and tracks the receiver (UE)
 with particles. Choose a map backend from
 [RFS_Filters](https://github.com/BaiLiping/RFS_Filters/tree/d3385123b78e9f7b09f10db572a28b0ef04fa35b)
-or [BP_Filters 1.1](https://github.com/BaiLiping/BP_Filters/releases/tag/v1.1).
-The [package installer](pyproject.toml) fetches both at pinned Git revisions.
+or [BP_Filter](https://github.com/BaiLiping/BP_Filters).
+Fresh installs use the latest BP_Filter code on `main`.
 
 | Filter | Package | How the map informs the receiver |
 | --- | --- | --- |
 | `pmbm` (default) | RFS_Filters | Score each receiver particle using up to 12 joint assignment histories by default. |
 | `gnn-pmb` | RFS_Filters | Keep one highest-weight joint history per receiver particle. |
 | `pmb` | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
-| `bp-ekf` | BP_Filters | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
-| `bp-pf` | BP_Filters | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
+| `bp-ekf` | BP_Filter | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
+| `bp-pf` | BP_Filter | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
 
 In both BP modes, the station and previously detected landmarks send evidence
 to the UE particles. A new landmark can help localize the UE on later scans.
 Resampling the receiver leaves the shared map intact.
 
-![One 40-scan synthetic lap with a trajectory, final map, receiver errors and 3D map errors](docs/lap.png)
+## Results by frame
+
+[Compare all 40 frames side by side](docs/frame-results.md#position-rmse-m)
+or download the [frame statistics](docs/frame-results.csv) and
+[default demo estimates](docs/demo-frames.csv). Each filter receives the
+same observations in each of 30 synthetic laps. Errors are root mean squares
+across laps at each frame.
+
+![Position, heading, clock bias, 3D map errors and correct landmark counts for all five radio filters over 40 frames](docs/frame-results.png)
+
+At frame 20, BP-EKF had the lowest position RMSE (0.655 m). At frame 30,
+PMB had the lowest (0.356 m). The drop in scatterer error near frame 28
+coincides with the fourth scatterer first entering the 50 m visibility radius.
+All five methods ended with the correct counts in 28 of 30 laps.
+
+After [installation](#run-a-lap), regenerate the tables, plot and CSV files
+with `radio-slam compare --jobs 4 --output results/comparison`. The
+[trial records](docs/trial-frames.csv) include all 6,000 individual estimates.
 
 ## Run a lap
 
@@ -43,6 +60,8 @@ radius, random missed detections and clutter. Scans **1 through 40** run from
 0.5 s to 20 s. The simulator and particle filter have independent seeds, 7 and
 123. The default example recovers four virtual anchors and four scatterers at
 the last scan. See [the paired trials](docs/validation.md) for variability.
+
+![One 40-scan synthetic lap with a trajectory, final map, receiver errors and 3D map errors](docs/lap.png)
 
 ```bash
 radio-slam demo --filter pmb --particles 128 --output results/pmb
@@ -70,6 +89,13 @@ BP modes accept `--bp-max-iterations` and `--bp-tolerance`.
 Use a new or empty output directory for each run. Replaying a demo in the same
 environment uses only the saved configuration and scans. Reference states and
 landmark IDs never enter the filter.
+
+To refresh BP_Filter in an existing environment, even if its version number
+has stayed the same, run
+
+```bash
+python -m pip install --force-reinstall --no-deps "bp-filters @ git+https://github.com/BaiLiping/BP_Filters.git@main"
+```
 
 ## Supply your own scans
 
