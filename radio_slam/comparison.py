@@ -1,4 +1,4 @@
-"""Compare the five radio filters at matching frame IDs and timestamps."""
+"""Compare installed radio SLAM methods at matching frame IDs and timestamps."""
 
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
@@ -7,19 +7,23 @@ from importlib.util import find_spec
 import numpy as np
 
 from .io import write_csv
-from .model import FILTERS
+from .model import available_filters
 from .simulation import demo_config, score, simulate
 from .slam import RadioSLAM
 
+FILTERS = available_filters()
 NAMES = {
     "pmbm": "PMBM",
     "gnn-pmb": "GNN-PMB",
     "pmb": "PMB",
     "bp-ekf": "BP-EKF",
     "bp-pf": "BP-PF",
+    "isam2": "iSAM2",
 }
 ERRORS = {
     "position_error_m": "position_rmse_m",
+    "height_error_m": "height_rmse_m",
+    "height_std_m": "height_rms_std_m",
     "heading_error_deg": "heading_rmse_deg",
     "clock_error_m": "clock_rmse_m",
     "va_gospa_m": "va_rms_gospa_m",
@@ -51,6 +55,8 @@ def run_lap(seeds, *, frames=40, config=None):
                     heading_rad=e.mean[3],
                     clock_bias_m=e.mean[4],
                     position_error_m=errors["position_m"],
+                    height_error_m=errors["height_m"],
+                    height_std_m=np.sqrt(e.covariance[2, 2]),
                     heading_error_deg=errors["heading_deg"],
                     clock_error_m=errors["clock_m"],
                     va_gospa_m=errors["va_gospa_m"],
@@ -103,7 +109,9 @@ def summarize(rows):
                     mean_va=float(np.mean([r["va"] for r in samples])),
                     mean_sp=float(np.mean([r["sp"] for r in samples])),
                     both_counts_correct=sum(r["va"] == r["sp"] == 4 for r in samples),
-                    mean_ess=float(np.mean([r["ess"] for r in samples])),
+                    mean_ess=float(np.mean([r["ess"] for r in samples]))
+                    if samples[0]["ess"] is not None
+                    else None,
                     unconverged=sum(not r["converged"] for r in samples),
                 )
             )
@@ -117,13 +125,16 @@ STYLES = {
     "pmb": ("#00816c", (0, (1.3, 1.5)), "^"),
     "bp-ekf": ("#c34b16", "-", "D"),
     "bp-pf": ("#8253af", (0, (5, 2, 1, 2)), "v"),
+    "isam2": ("#bb2256", "-", "P"),
 }
 PANELS = {
-    "position_rmse_m": "Position RMSE (m)",
-    "va_rms_gospa_m": "Virtual anchors · RMS GOSPA (m)",
+    "position_rmse_m": "3D position RMSE (m)",
+    "height_rmse_m": "Height RMSE (m)",
     "heading_rmse_deg": "Heading RMSE (°)",
-    "sp_rms_gospa_m": "Scatterers · RMS GOSPA (m)",
     "clock_rmse_m": "Clock bias RMSE (m)",
+    "va_rms_gospa_m": "Virtual anchors · RMS GOSPA (m)",
+    "sp_rms_gospa_m": "Scatterers · RMS GOSPA (m)",
+    "height_rms_std_m": "Reported height uncertainty · RMS σ (m)",
     "both_counts_correct": "Laps with both landmark counts correct",
 }
 
@@ -137,17 +148,17 @@ def plot_comparison(path, summary):
     frames = [r["frame_id"] for r in grouped[FILTERS[0]]]
     count = summary[0]["trials"]
     ink, muted = "#162e44", "#455d73"
-    fig = Figure(figsize=(13, 10.6), dpi=150, facecolor="white")
+    fig = Figure(figsize=(13, 13.4), dpi=150, facecolor="white")
     FigureCanvasAgg(fig)
-    axes = fig.subplots(3, 2)
+    axes = fig.subplots(4, 2)
     fig.subplots_adjust(
-        left=0.077, right=0.965, top=0.785, bottom=0.075, hspace=0.61, wspace=0.18
+        left=0.077, right=0.965, top=0.83, bottom=0.064, hspace=0.59, wspace=0.18
     )
-    fig.text(0.055, 0.939, "Radio SLAM by frame", fontweight="bold", color=ink, fontsize=23)
+    fig.text(0.055, 0.95, "Radio SLAM by frame", fontweight="bold", color=ink, fontsize=23)
     fig.text(
         0.055,
-        0.902,
-        f"{count} paired synthetic laps   /   {len(frames)} scans per lap   /   identical observations for all five filters",
+        0.921,
+        f"{count} paired synthetic laps   /   {len(frames)} scans per lap   /   identical observations for all {len(FILTERS)} methods",
         color=muted,
         fontsize=12,
     )
@@ -169,7 +180,7 @@ def plot_comparison(path, summary):
                 lw=2.3 if i == 0 else 1.7,
                 marker=marker,
                 ms=5,
-                markevery=(i, 5),
+                markevery=(i, len(FILTERS)),
                 mec="white",
                 mew=0.55,
             )
@@ -187,9 +198,9 @@ def plot_comparison(path, summary):
     fig.legend(
         handles,
         labels,
-        ncols=5,
+        ncols=len(FILTERS),
         loc="center left",
-        bbox_to_anchor=(0.046, 0.857),
+        bbox_to_anchor=(0.046, 0.886),
         frameon=False,
         handlelength=3,
         columnspacing=2,
@@ -223,24 +234,27 @@ def comparison_table(rows, field, *, counts=False):
 
 def write_report(output, summary, demo, first_seed, trials):
     text = [
-        "# Five filters by source frame",
-        f"All five filters receive the same scans in each lap. The tables summarize "
+        "# Radio SLAM by source frame",
+        f"All {len(FILTERS)} methods receive the same unlabelled scans in each lap and estimate "
+        "receiver height. The tables summarize "
         f"{trials} paired synthetic laps with simulation seeds {first_seed}–{first_seed + trials - 1} "
-        "and filter seeds 1,000 higher. The [default demo](#default-demo) is shown separately.",
+        "and particle seeds 1,000 higher. The [default demo](#default-demo) is shown separately.",
         "[Frame statistics (CSV)](frame-results.csv) · [All trial estimates (CSV)](trial-frames.csv) · "
         "[Default demo estimates (CSV)](demo-frames.csv)",
-        "![Receiver and map performance by source frame for all five filters](frame-results.png)",
+        "![Receiver and map performance by source frame](frame-results.png)",
         "The receiver errors and 3D GOSPA values are root mean squares over trials at each "
         "frame. Each row highlights the lowest error or highest count at the displayed precision. "
-        "Rows where all methods tie have no highlight.",
+        "Rows where all methods tie have no highlight. The figure also shows the square root of "
+        "the mean reported height variance. Compare this uncertainty with the measured height RMSE.",
         "## Position RMSE (m)",
         comparison_table(summary, "position_rmse_m"),
-        "## Heading, clock and map results",
+        "## Height, heading, clock and map results",
         "Expand a metric to see the values for every frame. GOSPA scores use a 20 m cutoff, order 2 "
         "and α = 2. The count table reports how many laps have exactly four virtual anchors and "
         "four scatterers at the given frame.",
     ]
     for key in (
+        "height_rmse_m",
         "heading_rmse_deg",
         "clock_rmse_m",
         "va_rms_gospa_m",
@@ -257,7 +271,7 @@ def write_report(output, summary, demo, first_seed, trials):
     text.extend(
         [
             "## Default demo",
-            "This lap uses simulation seed 7 and filter seed 123. The table shows the 3D distance "
+            "This lap uses simulation seed 7 and particle seed 123. The table shows the 3D distance "
             "between each estimated receiver position and the reference position at that frame. "
             "The [demo CSV](demo-frames.csv) includes each estimated pose, clock bias, receiver errors, "
             "map errors and landmark counts.",
@@ -275,6 +289,8 @@ def compare(output, *, trials, first_seed, jobs):
         raise ValueError("Use positive jobs and trials and a nonnegative first seed")
     if find_spec("matplotlib") is None:
         raise ValueError('Install plotting support with pip install -e ".[plot]"')
+    if "isam2" not in FILTERS:
+        print('Running without GTSAM. Include iSAM2 with pip install -e ".[isam2]"')
     output.mkdir(exist_ok=True, parents=True)
     seeds = [(s, s + 1000) for s in range(first_seed, first_seed + trials)]
     rows = []

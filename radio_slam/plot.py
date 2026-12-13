@@ -93,15 +93,16 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
     route = fig.add_subplot(grid[:, 0])
     top, bottom = fig.add_subplot(grid[0, 1]), fig.add_subplot(grid[1, 1])
     subtitle = "Synthetic experiment" if reference is not None else "Measurement replay"
-    population = f"{config.particles} particles"
+    method = f"{config.filter_name.upper()}   /   {config.particles} particles"
     if config.filter_name == "bp-pf":
-        population = f"{config.particles} UE particles   /   {config.bp_landmark_particles} per landmark type"
+        method = f"BP-PF   /   {config.particles} UE particles   /   {config.bp_landmark_particles} per landmark type"
+    if config.filter_name == "isam2":
+        method = "GTSAM iSAM2   /   Discrete MAP association"
     fig.text(0.067, 0.928, "Radio SLAM", fontsize=22, weight="bold", color=INK)
     fig.text(
         0.069,
         0.879,
-        f"{subtitle}   /   {config.filter_name.upper()}   /   "
-        f"{population}   /   {len(estimates)} scans",
+        f"{subtitle}   /   {method}   /   {len(estimates)} scans",
         fontsize=11,
         color="#455d73",
     )
@@ -111,6 +112,7 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
         position = np.array([r["position_m"] for r in metrics])
         _style(top, "Receiver error (m)")
         _line(top, frames, position, BLUE, "Position")
+        _line(top, frames, [r["height_m"] for r in metrics], TEAL, "Height")
         _line(top, frames, [r["clock_m"] for r in metrics], PURPLE, "Clock bias")
         _style(bottom, "3D GOSPA (m)")
         _line(bottom, frames, [r["va_gospa_m"] for r in metrics], ORANGE, "Virtual anchors")
@@ -125,17 +127,32 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
             ha="right",
         )
     else:
-        _style(top, "Particle ESS")
-        _line(
-            top, frames, [e.effective_particles for e in estimates], BLUE, "Before resampling"
-        )
-        top.axhline(
-            config.resample_ratio * config.particles,
-            color=INK,
-            lw=1.2,
-            ls="--",
-            label="Threshold",
-        )
+        if config.filter_name == "isam2":
+            _style(top, "Receiver uncertainty (m)")
+            _line(
+                top,
+                frames,
+                [np.sqrt(np.trace(e.covariance[:3, :3])) for e in estimates],
+                BLUE,
+                "Position",
+            )
+            _line(top, frames, [np.sqrt(e.covariance[2, 2]) for e in estimates], TEAL, "Height")
+        else:
+            _style(top, "Particle ESS")
+            _line(
+                top,
+                frames,
+                [e.effective_particles for e in estimates],
+                BLUE,
+                "Before resampling",
+            )
+            top.axhline(
+                config.resample_ratio * config.particles,
+                color=INK,
+                lw=1.2,
+                ls="--",
+                label="Threshold",
+            )
         _style(bottom, "Landmark count")
         for kind, color, label in [
             ("VA", ORANGE, "Virtual anchors"),
@@ -157,7 +174,7 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
             borderaxespad=0,
             frameon=False,
             fontsize=9,
-            ncol=2,
+            ncol=3,
             handlelength=1.4,
             columnspacing=1.1,
         )

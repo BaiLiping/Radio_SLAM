@@ -7,12 +7,12 @@ from pathlib import Path
 
 import numpy as np
 
-from radio_slam import FILTERS, RadioSLAM
+from radio_slam import RadioSLAM, available_filters
 from radio_slam.geometry import move, wrap
 from radio_slam.io import write_csv
 from radio_slam.simulation import demo_config, score, simulate
 
-CASES = ("motion", "direct", "pmbm-prior", *FILTERS)
+CASES = ("motion", "direct", "pmbm-prior", *available_filters())
 
 
 def rms(values):
@@ -49,6 +49,7 @@ def trial(seed):
             seed=seed,
             case="motion",
             position_m=rms(np.linalg.norm(deltas[:, :3], axis=1)),
+            height_m=rms(deltas[:, 2]),
             heading_deg=rms(np.rad2deg(wrap(deltas[:, 3]))),
             clock_m=rms(deltas[:, 4]),
             final_va_gospa_m=None,
@@ -68,6 +69,7 @@ def trial(seed):
                 seed=seed,
                 case=name,
                 position_m=rms([r["position_m"] for r in rows]),
+                height_m=rms([r["height_m"] for r in rows]),
                 heading_deg=rms([r["heading_deg"] for r in rows]),
                 clock_m=rms([r["clock_m"] for r in rows]),
                 final_va_gospa_m=rows[-1]["va_gospa_m"] if map_stats else None,
@@ -79,7 +81,9 @@ def trial(seed):
                 if map_stats
                 else None,
                 first_ess=estimates[0].effective_particles,
-                mean_ess=float(np.mean([e.effective_particles for e in estimates])),
+                mean_ess=float(np.mean([e.effective_particles for e in estimates]))
+                if estimates[0].effective_particles is not None
+                else None,
                 unconverged_scans=sum(not e.converged for e in estimates),
             )
         )
@@ -93,6 +97,8 @@ def main():
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--output", type=Path, default=Path("results/benchmark.csv"))
     args = parser.parse_args()
+    if "isam2" not in CASES:
+        print('Running without GTSAM. Include iSAM2 with pip install -e ".[isam2]"')
     if args.jobs < 1 or args.trials < 1 or args.first_seed < 0:
         parser.error("Use positive jobs and trials and a nonnegative first seed")
     seeds = range(args.first_seed, args.first_seed + args.trials)
@@ -103,12 +109,15 @@ def main():
             print(f"Completed {i}/{args.trials} paired laps", flush=True)
     args.output.parent.mkdir(exist_ok=True, parents=True)
     write_csv(args.output, results)
-    print("case        pos(m) yaw(deg) clock(m) VA(m)  SP(m)  mean ESS   4+4   BP warnings")
+    print(
+        "case        pos(m)   z(m)   yaw(deg) clock(m) VA(m)  SP(m)  mean ESS   4+4   BP warnings"
+    )
     for case in CASES:
         rows = [r for r in results if r["case"] == case]
         values = []
         for field in (
             "position_m",
+            "height_m",
             "heading_deg",
             "clock_m",
             "final_va_gospa_m",

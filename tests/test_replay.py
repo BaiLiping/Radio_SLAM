@@ -7,13 +7,13 @@ from dataclasses import asdict, replace
 import numpy as np
 import pytest
 
-from radio_slam import BP_FILTERS, FILTERS, Scan
+from radio_slam import BP_FILTERS, FILTERS, PARTICLE_FILTERS, RadioSLAM, Scan, available_filters
 from radio_slam.__main__ import main
 from radio_slam.io import read_config, read_scans, scan_record, write_json, write_jsonl
 from radio_slam.simulation import demo_config, simulate
 
 
-@pytest.mark.parametrize("name", FILTERS)
+@pytest.mark.parametrize("name", available_filters())
 def test_demo_replays_from_config_and_scans_only(tmp_path, name, monkeypatch):
     demo, replay = tmp_path / "demo", tmp_path / "replay"
     main(["demo", "--frames", "4", "--particles", "6", "--filter", name, "--output", str(demo)])
@@ -40,6 +40,17 @@ def test_demo_replays_from_config_and_scans_only(tmp_path, name, monkeypatch):
     assert not (replay / "metrics.csv").exists()
     for file in ("estimates.jsonl", "trajectory.csv", "config.json"):
         assert (replay / file).read_bytes() == (demo / file).read_bytes()
+    if name == "isam2":
+        assert not (demo / "particles.npz").exists()
+        assert not (replay / "particles.npz").exists()
+        for row, scan in zip(
+            (replay / "estimates.jsonl").read_text().splitlines(), records, strict=True
+        ):
+            estimate = json.loads(row)
+            assert estimate["effective_particles"] is estimate["resampled"] is None
+            assert len(estimate["isam2"]["paths"]) == len(scan["measurements"])
+            assert np.linalg.eigvalsh(estimate["covariance"]).min() > 0
+        return
     with (
         np.load(demo / "particles.npz") as simulated,
         np.load(replay / "particles.npz") as rerun,
@@ -52,7 +63,7 @@ def test_demo_replays_from_config_and_scans_only(tmp_path, name, monkeypatch):
         np.testing.assert_array_equal(rerun["time_s"], [0.5, 1, 1.5, 2])
 
 
-@pytest.mark.parametrize("name", ["pmbm", *BP_FILTERS])
+@pytest.mark.parametrize("name", available_filters())
 def test_replay_preserves_irregular_frames_and_full_covariance(tmp_path, name):
     cfg = demo_config(particles=4)
     settings, scans = tmp_path / "config.json", tmp_path / "scans.jsonl"
@@ -92,6 +103,12 @@ def test_replay_preserves_irregular_frames_and_full_covariance(tmp_path, name):
         assert len(last["bp"]["birth"]) == len(last["bp"]["unused"]) == 2
     else:
         assert "bp" not in first and "bp" not in last
+    if name == "isam2":
+        assert first["isam2"]["paths"] == []
+        assert len(last["isam2"]["paths"]) == 2
+        assert (first["frame_id"], last["frame_id"]) == (0, 200)
+        assert (first["time_s"], last["time_s"]) == (0, 2.4)
+        return
     with np.load(out / "particles.npz") as result:
         np.testing.assert_array_equal(result["frame_id"], [0, 200])
         np.testing.assert_array_equal(result["time_s"], [0, 2.4])
@@ -170,6 +187,8 @@ def test_bad_scan(invalid):
         {"bp_landmark_particles": 1},
         {"bp_tolerance": 0},
         {"bp_tolerance": np.inf},
+        {"isam2_min_hits": 1},
+        {"isam2_min_hits": 2.5},
     ],
 )
 def test_bad_config(invalid):
@@ -177,10 +196,24 @@ def test_bad_config(invalid):
         replace(demo_config(), **invalid)
 
 
-def test_headless_plot_both_modes(tmp_path):
+@pytest.mark.parametrize("name", [n for n in available_filters() if n in ("pmbm", "isam2")])
+def test_headless_plot_both_modes(tmp_path, name):
     pytest.importorskip("matplotlib")
     demo, replay = tmp_path / "demo", tmp_path / "replay"
-    main(["demo", "--frames", "2", "--particles", "4", "--output", str(demo), "--plot"])
+    main(
+        [
+            "demo",
+            "--filter",
+            name,
+            "--frames",
+            "2",
+            "--particles",
+            "4",
+            "--output",
+            str(demo),
+            "--plot",
+        ]
+    )
     main(
         [
             "replay",
@@ -197,7 +230,18 @@ def test_headless_plot_both_modes(tmp_path):
         assert (folder / "overview.png").read_bytes().startswith(b"\x89PNG")
 
 
-@pytest.mark.parametrize("name", FILTERS)
+def test_missing_optional_dependency_preserves_particle_methods(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr("radio_slam.model.find_spec", lambda name: None)
+    assert "isam2" in FILTERS
+    assert available_filters() == PARTICLE_FILTERS
+    out = tmp_path / "isam2"
+    with pytest.raises(SystemExit):
+        main(["demo", "--filter", "isam2", "--output", str(out)])
+    assert ".[isam2]" in capsys.readouterr().err and not out.exists()
+    assert RadioSLAM(demo_config()).step(Scan(0, 0, [])).weights is not None
+
+
+@pytest.mark.parametrize("name", available_filters())
 def test_jsonl_replay_keeps_empty_scans_and_appends_frame_41(tmp_path, name):
     cfg = demo_config(
         particles=4,

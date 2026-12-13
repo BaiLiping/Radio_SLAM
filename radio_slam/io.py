@@ -71,7 +71,7 @@ def estimate_record(e):
         mean=e.mean.tolist(),
         covariance=e.covariance.tolist(),
         effective_particles=e.effective_particles,
-        resampled=e.ancestors is not None,
+        resampled=None if e.particles is None else e.ancestors is not None,
         converged=bool(e.converged),
         landmarks=[
             dict(
@@ -101,6 +101,8 @@ def estimate_record(e):
             to_track=graph.to_track.tolist(),
             iterations=graph.iterations,
         )
+    if e.isam2_association is not None:
+        record["isam2"] = dict(paths=[asdict(path) for path in e.isam2_association])
     return record
 
 
@@ -117,18 +119,29 @@ def save_results(output, config, seed, estimates):
                 x_m=e.mean[0],
                 y_m=e.mean[1],
                 z_m=e.mean[2],
+                height_std_m=np.sqrt(e.covariance[2, 2]),
                 heading_rad=e.mean[3],
                 clock_m=e.mean[4],
                 va=sum(t.best.kind == "VA" for t in e.landmarks),
                 sp=sum(t.best.kind == "SP" for t in e.landmarks),
                 effective_particles=e.effective_particles,
-                resampled=e.ancestors is not None,
+                resampled=None if e.particles is None else e.ancestors is not None,
                 converged=e.converged,
             )
         )
         if e.bp_association is not None:
             rows[-1]["bp_iterations"] = e.bp_association.iterations
+        if e.isam2_association is not None:
+            paths = e.isam2_association
+            rows[-1].update(
+                direct=sum(p.kind == "BS" for p in paths),
+                matched=sum(p.kind in ("SP", "VA") for p in paths),
+                new=sum(p.kind == "new" for p in paths),
+                clutter=sum(p.kind == "clutter" for p in paths),
+            )
     write_csv(output / "trajectory.csv", rows)
+    if estimates[0].particles is None:
+        return
     # Row t contains the posterior before resampling. The ancestor vector
     # maps the next population back to this row and is identity if skipped.
     arrays = {

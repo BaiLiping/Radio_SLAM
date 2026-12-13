@@ -2,8 +2,8 @@
 
 [Run a lap](../README.md) · [Validation](validation.md)
 
-[RadioSLAM.step](../radio_slam/slam.py) predicts receiver particles once
-per scan. Each path can be direct, a return from one existing landmark, a
+[RadioSLAM.step](../radio_slam/slam.py) processes one unlabelled scan at
+a time. Each path can be direct, a return from one existing landmark, a
 first detection or clutter. Reobserved landmarks can correct the receiver
 pose even when the direct path is missing.
 
@@ -14,6 +14,9 @@ pose even when the direct path is missing.
   with separate beliefs. One association graph sends messages to the
   receiver cloud and to each shared landmark. This differs from `pmb`,
   which runs belief propagation inside every particle's conditional map.
+* **[GTSAM iSAM2](#gtsam-isam2)** maintains one joint graph over the receiver
+  states and static landmark positions. A discrete assignment selects the
+  measurements used by the continuous solver at each scan.
 
 ## Which package does what
 
@@ -46,7 +49,10 @@ The state is `[x, y, z, heading_rad, clock_m]`. The prior standard deviations
 are in those units. The constant-turn motion integrates the controls over
 the true elapsed time, using a continuous straight-line limit at zero turn
 rate. The standard deviation of each independent process increment equals
-`process_std * sqrt(dt)`. The reported yaw and yaw residuals use circular
+`process_std * sqrt(dt)`. In the demo each position axis has a 2 m prior
+standard deviation and a process standard deviation of 0.25 m/√s. Thus
+each 0.5 s step adds 0.03125 m² of height variance even with zero commanded
+climb. The reported yaw and yaw residuals use circular
 statistics. The base station position is known and can be anywhere in the
 world frame. Pitch and roll are zero.
 
@@ -208,9 +214,106 @@ comparable to RFS scan normalizers. Association on a graph with cycles is
 approximate. The output reports the iteration count and convergence flag
 for each graph.
 
+## GTSAM iSAM2
+
+The [incremental estimator](../radio_slam/isam2.py) receives the same
+configuration and `Scan` records as the other methods. The only known
+transmitter position is the base station. No row indicates which path is
+direct or supplies a feature ID, a type, a map size or a reference pose.
+
+### Continuous graph
+
+[GTSAM iSAM2](https://github.com/borglab/gtsam/blob/4.3.0/gtsam/nonlinear/ISAM2.h)
+maintains a receiver variable for each timestamp and a 3D point for each
+reobserved landmark. A Gaussian prior anchors the first receiver. For an
+elapsed interval Δt, the motion factor penalizes the difference between
+the new state and the constant-turn prediction, with wrapped yaw error
+and covariance `diag(process_std²) Δt`. The predicted mean initializes the
+new variable. Its uncertainty is already represented by the transition
+and earlier factors. A scan at the initial time reuses the first pose.
+
+The [radio factors](../radio_slam/isam2_factors.py) use the five-channel
+model above. A direct observation constrains one receiver state. Each
+reflection connects the receiver to its VA or SP. For predicted path
+`h(x,l)` and observation `z`, the residual is `h(x,l) − z` with both
+azimuths wrapped. The full measurement covariance weights that residual.
+The Jacobians include height, the −1 yaw derivative of arrival azimuth
+and the +1 clock derivative of path length. For a VA with unit mirror
+normal n, the derivative of the departure vector with respect to receiver
+position is `I − 2 n nᵀ`.
+
+All five coordinates are stochastic in the demo. For an explicitly
+deterministic prior or transition coordinate in a replay, the factor
+substitutes its specified value or motion equation. Uncertainty from
+other coordinates, including yaw in deterministic horizontal motion,
+still propagates through that equation.
+
+### Matching an unordered scan
+
+The [association code](../radio_slam/isam2_association.py) predicts each
+candidate source in measurement space. Let J be its joint Jacobian with
+respect to the receiver and point, and P their **joint** marginal covariance
+from iSAM2. The innovation covariance `S = J P Jᵀ + R` includes the
+receiver–landmark cross terms and that row's measurement covariance R.
+For the station only the receiver block is needed. The gate rejects
+infeasible or invisible rays and squared Mahalanobis distances above
+`gate`.
+
+For path j, the unmatched weight aⱼ is the sum of clutter and new VA and
+SP intensities from [birth fitting](../radio_slam/radio.py). This
+backend uses `initial_mass` for the first scan and `birth_mass` afterward.
+A matching edge has log gain
+
+```text
+log N(wrapped residual; 0, S) + log(p_D / (1 − p_D)) + log(w) − log(aⱼ)
+```
+
+Here w is one for an established source and the first-hit mode intensity
+divided by the total new-or-clutter intensity for a provisional source.
+The station uses `los_probability`. Both landmark types use
+`detection_probability`. Edges with nonpositive gain can be omitted since
+an unmatched choice is always available. Where both VA and SP could
+explain the same pair, the larger gain wins.
+
+The GTSAM [DiscreteFactorGraph](https://github.com/borglab/gtsam/blob/4.3.0/gtsam/discrete/DiscreteFactorGraph.h#L191-L208)
+represents the smaller side of the remaining bipartite graph as variables.
+Each can select an adjacent match or remain unmatched. Pairwise factors
+forbid two selections of the same opposite endpoint. Max-product finds a
+joint maximum for these weights, allowing at most one direct path and
+one observation per track. The weights approximate a scan likelihood
+using separate predicted marginals. Ambiguous dense graphs can be
+expensive to eliminate.
+
+### Starting and reporting a landmark
+
+After updating the receiver, refit unmatched observations. A provisional
+track keeps the feasible types above `existence_threshold` under one
+label, the first frame and input row. It expires without a repeat in
+the next three scans. For a conditional fit with covariance C, landmark
+Jacobian H and pose Jacobian G, the local sensitivity to the first pose
+is `D = −C Hᵀ R⁻¹ G`. Propagating the first and current pose marginals
+through D accounts for their shared uncertainty while testing the repeat.
+
+A second hit selects a type, adds one diffuse spatial prior and inserts
+both original measurements exactly once. The inverse fit supplies an
+initial guess. The map reports the point after `isam2_min_hits`
+observations (default three). Earlier reports can be requested with two.
+The threshold affects readout only. The current model keeps the selected
+type and static points in the graph, so an incorrect hard match can
+affect later poses even before a point is reported. Each output
+covariance is a local Gaussian marginal conditional on these decisions.
+Unit track weights mark hard selections and do not quantify uncertainty
+over alternative associations.
+
+The solver can revise earlier variables internally. The saved pose and
+map for frame k use only observations through k. The comparison scores
+those online snapshots. The `converged` field indicates completion of
+the discrete assignment, with no iterative BP limit for iSAM2.
+
 ## Receiver proposals and resampling
 
-The generic `Config` samples the prior and motion transition directly.
+The following steps apply to the five particle methods. The generic
+`Config` samples the prior and motion transition directly.
 The demo uses 64 initial candidates per particle and 32 process candidates
 per ancestor. RFS modes use a direct-path guide on the first scan.
 With BP, the first graph integrates all initial draws before selecting UE

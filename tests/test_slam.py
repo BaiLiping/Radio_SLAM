@@ -7,13 +7,13 @@ import pytest
 from scipy.special import softmax
 from scipy.stats import multivariate_normal
 
-from radio_slam import BP_FILTERS, FILTERS, Config, RadioSLAM, Scan
+from radio_slam import BP_FILTERS, PARTICLE_FILTERS, Config, RadioSLAM, Scan, available_filters
 from radio_slam.geometry import measurement, move, residual, wrap
 from radio_slam.simulation import demo_config, score, simulate
 from radio_slam.slam import guided_proposal, pose_moments, systematic
 
 
-@pytest.mark.parametrize("name", FILTERS)
+@pytest.mark.parametrize("name", PARTICLE_FILTERS)
 def test_empty_scans_time_zero_gap_and_duplicate_rejection(name):
     config = demo_config(
         particles=5,
@@ -46,7 +46,7 @@ def test_empty_scans_time_zero_gap_and_duplicate_rejection(name):
         RadioSLAM(config).step(Scan(0, 1.9, []))
 
 
-@pytest.mark.parametrize("name", FILTERS)
+@pytest.mark.parametrize("name", PARTICLE_FILTERS)
 def test_direct_path_posterior_matches_analytic_mixture_with_miss_and_clutter(name):
     cfg = demo_config(
         filter_name=name,
@@ -81,7 +81,7 @@ def test_direct_path_posterior_matches_analytic_mixture_with_miss_and_clutter(na
             np.testing.assert_array_equal(poses, e.particles)
 
 
-@pytest.mark.parametrize("name", FILTERS)
+@pytest.mark.parametrize("name", PARTICLE_FILTERS)
 def test_reobserved_scatterer_corrects_pose_without_any_direct_path(name):
     c = Config(
         base_station=(0, 0, 4),
@@ -176,7 +176,7 @@ def test_circular_heading():
     assert cov[3, 3] == pytest.approx(0.04**2)
 
 
-@pytest.mark.parametrize("name", FILTERS)
+@pytest.mark.parametrize("name", available_filters())
 def test_demo_does_not_consume_reference_and_scores_by_source_frame(name):
     c = demo_config(filter_name=name, particles=8)
     scans, truth = simulate(c, frames=3)
@@ -202,8 +202,12 @@ def test_demo_does_not_consume_reference_and_scores_by_source_frame(name):
 
 
 @pytest.mark.parametrize("name", ["pmbm", *BP_FILTERS])
-def test_default_lap_estimates_route_and_map(name):
-    cfg = demo_config(filter_name=name)
+def test_fixed_height_replay_remains_supported(name):
+    cfg = replace(
+        demo_config(filter_name=name),
+        initial_std=(2, 2, 0, 0.04, 2),
+        process_std=(0.25, 0.25, 0, 0.005, 0.25),
+    )
     scans, truth = simulate(cfg)
     slam = RadioSLAM(cfg, seed=123)
     estimates = [slam.step(s) for s in scans]
@@ -233,7 +237,7 @@ def test_default_lap_estimates_route_and_map(name):
                 assert np.linalg.eigvalsh(mode.state.covariance).min() >= -1e-10
 
 
-@pytest.mark.parametrize("name", FILTERS)
+@pytest.mark.parametrize("name", available_filters())
 def test_vertical_motion_and_offset_base_station_are_observable(name):
     cfg = Config(
         filter_name=name,
@@ -258,7 +262,7 @@ def test_vertical_motion_and_offset_base_station_are_observable(name):
     assert e.mean[2] == pytest.approx(8.8, abs=0.2)
 
 
-@pytest.mark.parametrize("name", FILTERS)
+@pytest.mark.parametrize("name", PARTICLE_FILTERS)
 def test_motion_proposal_samples_each_ancestor_and_corrects_weights(name):
     from radio_slam.radio import map_guide
 
@@ -295,7 +299,7 @@ def test_motion_proposal_samples_each_ancestor_and_corrects_weights(name):
     )
 
 
-@pytest.mark.parametrize("name", FILTERS)
+@pytest.mark.parametrize("name", available_filters())
 def test_reporting_threshold_never_changes_map_or_pose_recursion(name):
     cfg = demo_config(filter_name=name, particles=6, initial_candidates=4, motion_candidates=4)
     scans, _ = simulate(cfg, frames=5)
@@ -304,6 +308,35 @@ def test_reporting_threshold_never_changes_map_or_pose_recursion(name):
     for scan in scans:
         a, b = low.step(scan), high.step(scan)
         assert len(a.landmarks) >= len(b.landmarks)
+        np.testing.assert_array_equal(a.mean, b.mean)
+        np.testing.assert_array_equal(a.covariance, b.covariance)
         np.testing.assert_array_equal(a.particles, b.particles)
         np.testing.assert_array_equal(a.weights, b.weights)
         np.testing.assert_array_equal(a.hypothesis_counts, b.hypothesis_counts)
+
+
+@pytest.mark.parametrize("name", available_filters())
+def test_default_lap_estimates_noisy_height_and_all_landmarks(name):
+    cfg = demo_config(filter_name=name)
+    assert (
+        min(cfg.initial_std) > 0 and min(cfg.process_std) > 0 and min(cfg.measurement_std) > 0
+    )
+    scans, truth = simulate(cfg)
+    assert np.std([x[2] for x in truth.states.values()]) > 0
+    slam = RadioSLAM(cfg, seed=123)
+    estimates = [slam.step(s) for s in scans]
+    rows = score(estimates, truth)
+    assert [r["frame_id"] for r in rows] == list(range(1, 41))
+    assert np.std([e.mean[2] for e in estimates]) > 0
+    for e, row in zip(estimates, rows, strict=True):
+        assert e.covariance[2, 2] > 0
+        assert np.linalg.eigvalsh(e.covariance).min() >= -1e-10
+        assert 0 <= row["height_m"] <= row["position_m"]
+        assert row["height_m"] == abs(e.mean[2] - truth.states[e.frame_id][2])
+        for track in e.landmarks:
+            assert np.linalg.eigvalsh(track.best.state.covariance).min() > 0
+    horizontal = np.array([e.mean[:2] - truth.states[e.frame_id][:2] for e in estimates])
+    assert np.sqrt(np.mean(np.sum(horizontal**2, axis=1))) < 2.0
+    assert np.sqrt(np.mean([r["height_m"] ** 2 for r in rows])) < cfg.initial_std[2]
+    assert rows[-1]["va_gospa_m"] < 6 and rows[-1]["sp_gospa_m"] < 6
+    assert sorted(t.best.kind for t in estimates[-1].landmarks) == ["SP"] * 4 + ["VA"] * 4

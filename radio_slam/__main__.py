@@ -32,7 +32,12 @@ def run(args):
 
     overrides = {
         key: getattr(args, key)
-        for key in ("bp_landmark_particles", "bp_max_iterations", "bp_tolerance")
+        for key in (
+            "bp_landmark_particles",
+            "bp_max_iterations",
+            "bp_tolerance",
+            "isam2_min_hits",
+        )
         if getattr(args, key) is not None
     }
     if args.filter is not None:
@@ -63,8 +68,13 @@ def run(args):
     save_results(output, config, seed, estimates)
 
     final = estimates[-1]
+    method = (
+        "GTSAM iSAM2 | discrete MAP association"
+        if final.isam2_association is not None
+        else f"{config.filter_name} | {config.particles} particles"
+    )
     print(
-        f"{config.filter_name} | {config.particles} particles | {len(estimates)} scans "
+        f"{method} | {len(estimates)} scans "
         f"| frames {estimates[0].frame_id}..{final.frame_id} | {len(final.landmarks)} final landmarks"
     )
     metrics = None
@@ -74,6 +84,7 @@ def run(args):
         write_csv(output / "metrics.csv", metrics)
         for key, name, unit in (
             ("position_m", "Position", "m"),
+            ("height_m", "Height", "m"),
             ("heading_deg", "Heading", "deg"),
             ("clock_m", "Clock bias", "m"),
         ):
@@ -115,7 +126,8 @@ def main(argv=None):
     demo.add_argument("--filter-seed", type=int, default=123, help="Independent particle seed")
     demo.add_argument("--frames", type=int, default=40)
     compare = commands.add_parser(
-        "compare", help="Compare all five filters by frame on paired synthetic laps"
+        "compare",
+        help="Compare all installed methods on paired laps, including iSAM2 with the isam2 extra",
     )
     compare.add_argument("--trials", type=int, default=30, help="Paired laps, default 30")
     compare.add_argument("--first-seed", type=int, default=300, help="First simulation seed")
@@ -130,7 +142,12 @@ def main(argv=None):
     replay.add_argument("--scans", type=Path, required=True, help="One JSON record per scan")
     for command in (demo, replay):
         command.add_argument(
-            "--filter", choices=FILTERS, help="Map backend (default pmbm or replay config)"
+            "--filter", choices=FILTERS, help="SLAM method (default pmbm or replay config)"
+        )
+        command.add_argument(
+            "--isam2-min-hits",
+            type=int,
+            help="Hits before reporting an iSAM2 landmark (default 3, minimum 2)",
         )
         command.add_argument(
             "--bp-landmark-particles", type=int, help="Particles per landmark mode for bp-pf"

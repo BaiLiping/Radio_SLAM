@@ -5,11 +5,11 @@ Estimate a moving receiver's 3D position, heading and clock bias while building 
 of radio paths**. The inputs are a known base station, an uncertain initial pose,
 motion controls and radio observations.
 
-[Radio_SLAM](radio_slam/) models the radio paths and tracks the receiver (UE)
-with particles. Choose a map backend from
+**Landmark identities and path types are unknown.** Choose one of six methods.
 [RFS_Filters](https://github.com/BaiLiping/RFS_Filters/tree/d3385123b78e9f7b09f10db572a28b0ef04fa35b)
-or [BP_Filter](https://github.com/BaiLiping/BP_Filters).
-Fresh installs use the latest BP_Filter code on `main`.
+and [BP_Filter](https://github.com/BaiLiping/BP_Filters) use receiver (UE) particles.
+[GTSAM iSAM2](docs/method.md#gtsam-isam2) estimates receiver states and landmarks
+jointly in an incremental factor graph.
 
 | Filter | Package | How the map informs the receiver |
 | --- | --- | --- |
@@ -18,44 +18,63 @@ Fresh installs use the latest BP_Filter code on `main`.
 | `pmb` | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
 | `bp-ekf` | BP_Filter | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
 | `bp-pf` | BP_Filter | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
+| `isam2` | GTSAM 4.3 | Match unlabelled paths with a discrete factor graph, then update the joint trajectory and 3D map with iSAM2. |
 
-In both BP modes, the station and previously detected landmarks send evidence
-to the UE particles. A new landmark can help localize the UE on later scans.
-Resampling the receiver leaves the shared map intact.
+## Run iSAM2
+
+Use Python 3.12 and Git for the tested setup. From the repository root run
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev,plot,isam2]"
+radio-slam demo --filter isam2 --output results/isam2 --plot
+```
+
+In an existing environment, install the extra with `python -m pip install -e ".[isam2]"`.
+The [GTSAM 4.3.0 wheels](https://pypi.org/project/gtsam/4.3.0/#files) cover
+CPython 3.11–3.14 on Linux and macOS. The five particle methods also support
+Python 3.10 with `python -m pip install -e ".[dev,plot]"`.
+
+The iSAM2 backend checks whether each path is direct, comes from an
+existing or new landmark, or is clutter. A second matching observation adds a
+landmark to the graph along with both raw measurements. By default the map
+reports it after three matches. Use `--isam2-min-hits 2` for earlier readout.
+The reporting threshold leaves the pose update unchanged.
 
 ## Results by frame
 
 [Compare all 40 frames side by side](docs/frame-results.md#position-rmse-m)
 or download the [frame statistics](docs/frame-results.csv) and
 [default demo estimates](docs/demo-frames.csv). The [Python simulator](radio_slam/simulation.py)
-generates 30 laps. All five filters receive the same observations for each
-lap. Errors are root mean squares across laps at each frame.
+generates 30 laps. All six methods receive the same scans on each lap.
+**All estimate height** with 2 m initial uncertainty and 0.25 m/√s motion
+noise on each position axis. The plot compares online estimates at each
+frame, including the reported height uncertainty.
 
-![Position, heading, clock bias, 3D map errors and correct landmark counts for all five radio filters over 40 frames](docs/frame-results.png)
+![Position, height, heading, clock bias, 3D map errors, height uncertainty and correct landmark counts over 40 frames](docs/frame-results.png)
 
-At frame 20, BP-EKF had the lowest position RMSE (0.655 m). At frame 30,
-PMB had the lowest (0.356 m). The drop in scatterer error near frame 28
-coincides with the fourth scatterer first entering the 50 m visibility radius.
-All five methods ended with the correct counts in 28 of 30 laps.
+Across the [30 synthetic laps](docs/validation.md), iSAM2 had 0.551 m
+3D position RMSE and 0.341 m height RMSE. It reported the correct final
+landmark counts on all 30 laps. The three-hit rule delays first reports.
+At frame 28 each particle method had both counts correct on 28 laps.
+iSAM2 reached 11 correct laps at frame 29 and all 30 at frame 38.
 
-After [installation](#run-a-lap), regenerate the tables, plot and CSV files
-with `radio-slam compare --jobs 4 --output results/comparison`. The
-[trial records](docs/trial-frames.csv) include all 6,000 individual estimates.
+Regenerate the tables, plot and CSV files with
+`radio-slam compare --jobs 4 --output results/comparison`. The
+[trial records](docs/trial-frames.csv) include all 7,200 individual estimates.
+Without the `isam2` extra the comparison runs the five particle methods.
 
 ## Run a lap
 
-Use Python 3.10 or newer and Git. From the repository root, install the package in
-a virtual environment. The example runs headlessly.
+After [installation](#run-isam2), run the default PMBM example headlessly.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev,plot]"
 radio-slam demo --output results/lap --plot
 ```
 
 Open `results/lap/overview.png`. The demo starts from an offset prior at 0 s.
-It uses 64 receiver particles, a fixed receiver height, a 50 m scatterer visibility
+It uses 64 receiver particles, a noisy 3D trajectory, a 50 m scatterer visibility
 radius, random missed detections and clutter. Scans **1 through 40** run from
 0.5 s to 20 s. The simulator and particle filter have independent seeds, 7 and
 123. The default example recovers four virtual anchors and four scatterers at
@@ -71,10 +90,12 @@ radio-slam replay --config results/lap/config.json --scans results/lap/scans.jso
 cmp results/lap/estimates.jsonl results/replayed/estimates.jsonl
 ```
 
-To compare both BP methods with PMBM on the **same observations**, override
+To compare iSAM2 and both BP methods with PMBM on the **same observations**, override
 `--filter` on replay. The saved input files stay unchanged.
 
 ```bash
+radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
+  --filter isam2 --output results/isam2-replay --plot
 radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
   --filter bp-ekf --output results/bp-ekf --plot
 radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
@@ -125,9 +146,10 @@ variances come from `measurement_std`.
 Frame IDs are nonnegative integers. IDs and timestamps increase strictly, with
 gaps allowed. An initial scan at `initial_time` updates once without motion.
 Horizontal `speed` (m/s), `turn_rate` (rad/s) and `climb_rate` (m/s) apply over
-the interval ending at this timestamp and default to zero. Set vertical prior
-and process uncertainty to estimate height. The demo fixes height by setting
-both spreads and climb rate to zero.
+the interval ending at this timestamp and default to zero. Even with zero
+commanded climb, height varies in the demo because `process_std[2]` is positive.
+Replays honor the supplied `initial_std` and `process_std`, including older
+configurations with explicitly fixed height.
 
 ```python
 from radio_slam import RadioSLAM
@@ -148,16 +170,22 @@ The five-channel adapter here accounts for reflections and receiver clock bias.
 
 | File | Contents |
 | --- | --- |
-| `trajectory.csv` | Frame, timestamp, pose, clock bias, map counts, effective particle count, resampling flag and association convergence. BP runs include the iteration count. |
-| `estimates.jsonl` | Posterior mean and covariance in `[x, y, z, heading, clock_m]` order, landmark labels, existence probabilities and conditional 3D means and covariances for each type. BP runs include association messages and probabilities. |
-| `particles.npz` | Pre-resampling particles, weights, log scores, proposal corrections, RFS hypothesis counts (zero for BP) and ancestor indices. An identity row indicates unchanged ancestry. |
+| `trajectory.csv` | Frame, timestamp, pose, height standard deviation, clock bias and map counts. Particle runs include ESS and resampling, BP includes iteration count, and iSAM2 includes path counts by decision. |
+| `estimates.jsonl` | Online estimate and covariance in `[x, y, z, heading, clock_m]` order, landmark labels and conditional 3D means and covariances. BP includes probabilities and iSAM2 includes hard associations. |
+| `particles.npz` | Particle methods only. Pre-resampling particles, weights, log scores, proposal corrections, RFS hypothesis counts (zero for BP) and ancestor indices. An identity row indicates unchanged ancestry. |
 | `config.json` | Filter settings and random seed. |
 | `scans.jsonl`, `metrics.csv` | Demo inputs and separate truth-based scoring. Replays consume the input file directly. |
 | `overview.png` | Optional map with simulation errors or replay diagnostics. |
 
 A landmark label is the frame and zero-based observation index of its first
-detection. It has no correspondence to a simulator object ID. Each reported
-track includes the probability of each surviving physical interpretation.
+detection. It has no correspondence to a simulator object ID.
+
+For iSAM2, `estimate.isam2_association` and JSON `isam2.paths` follow the
+input row order. Each entry gives the decision (`BS`, `VA`, `SP`, `new`
+or `clutter`), its birth label when applicable, and the number of hits.
+The continuous graph conditions on the selected type and association.
+Reported tracks carry unit weights for those decisions. Particle fields
+are null in JSON and blank in CSV.
 
 For BP, `estimate.bp_association` and the JSONL `bp` object describe the
 graph **before** creating or pruning tracks. Rows follow `bp_labels` (JSON

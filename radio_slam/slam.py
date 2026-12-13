@@ -1,4 +1,4 @@
-"""Particle-based radio SLAM with conditional RFS maps or a shared BP map. No route, truth map or association input."""
+"""Online SLAM from unlabelled radio scans, controls and a receiver prior."""
 
 import numpy as np
 from scipy.special import logsumexp, softmax
@@ -6,7 +6,7 @@ from scipy.special import logsumexp, softmax
 from .association import backend, extract, initial_map, pmb_update, pmbm_update
 from .bp import BPMap
 from .geometry import linearize, move, residual, wrap
-from .model import BP_FILTERS, Config, Estimate, Scan
+from .model import BP_FILTERS, Config, Estimate, Scan, available_filters
 from .particles import systematic
 from .radio import alternatives, first_detections, map_guide, poisson_step, spatial_models
 
@@ -68,9 +68,22 @@ class RadioSLAM:
 
     def __init__(self, config: Config, *, seed: int | None = None):
         self.config = config
-        self.rng = np.random.default_rng(seed)
         self.time_s = config.initial_time
         self.frame_id = None
+        self.noise = np.diag(np.square(config.measurement_std))
+        self.smoother = None
+        if config.filter_name == "isam2":
+            # Keep GTSAM optional and the particle backends independent of it.
+            if "isam2" not in available_filters():
+                raise ValueError('Install GTSAM 4.3 with pip install -e ".[isam2]"')
+            from .isam2 import ISAM2SLAM
+
+            self.smoother = ISAM2SLAM(config)
+            self.engine = self.smoother.engine
+            self.particles = self.bp_map = None
+            self.maps = self.poisson = ()
+            return
+        self.rng = np.random.default_rng(seed)
         self.particles = self.rng.normal(
             config.initial_mean, config.initial_std, (config.particles, 5)
         )
@@ -86,11 +99,10 @@ class RadioSLAM:
             self.engine = backend(config, self.models["VA"])
             self.maps = tuple(initial_map(config.base_station) for _ in range(config.particles))
             self.poisson = tuple({} for _ in self.maps)
-        self.noise = np.diag(np.square(config.measurement_std))
 
     @property
     def weights(self):
-        return np.exp(self.log_weights)
+        return None if self.smoother is not None else np.exp(self.log_weights)
 
     @property
     def proposal_tracks(self):
@@ -139,6 +151,11 @@ class RadioSLAM:
         dt = scan.time_s - self.time_s
         if dt < 0 or (not initial and dt == 0):
             raise ValueError("Scan times must increase strictly from the prior time")
+        noise = self.noise if scan.covariance is None else scan.covariance
+        if self.smoother is not None:
+            estimate = self.smoother.step(scan, dt, noise)
+            self.frame_id, self.time_s = scan.frame_id, scan.time_s
+            return estimate
         config = self.config
         poses = self.particles.copy()
         count = config.initial_candidates if initial else config.motion_candidates
@@ -159,7 +176,6 @@ class RadioSLAM:
             poses += self.rng.normal(size=poses.shape) * config.process_std * np.sqrt(dt)
             poses[:, 3] = wrap(poses[:, 3])
 
-        noise = self.noise if scan.covariance is None else scan.covariance
         correction = np.zeros(config.particles)
         # BP can integrate the entire initial prior before selecting the UE
         # sample. This avoids initializing the map from a few low-weight

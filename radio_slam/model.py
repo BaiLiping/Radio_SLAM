@@ -1,6 +1,7 @@
 """Public radio scan, prior, and posterior data contracts."""
 
 from dataclasses import dataclass
+from importlib.util import find_spec
 from numbers import Integral, Real
 
 import numpy as np
@@ -9,15 +10,21 @@ from rfs_filters.util.gaussian import Gaussian
 
 RFS_FILTERS = ("pmbm", "gnn-pmb", "pmb")
 BP_FILTERS = ("bp-ekf", "bp-pf")
-FILTERS = RFS_FILTERS + BP_FILTERS
+PARTICLE_FILTERS = RFS_FILTERS + BP_FILTERS
+FILTERS = PARTICLE_FILTERS + ("isam2",)
+
+
+def available_filters():
+    """Include the optional smoother in paired runs when GTSAM is installed."""
+    return FILTERS if find_spec("gtsam") is not None else PARTICLE_FILTERS
 
 
 @dataclass(frozen=True)
 class Config:
     """Prior and noise standard deviations follow the corresponding state order.
 
-    UE state is [x, y, z, heading, clock bias in metres]. Set a zero vertical
-    prior and process spread for a vehicle travelling at fixed height.
+    UE state is [x, y, z, heading, clock bias in metres]. A zero vertical
+    prior and process spread explicitly constrain height to the supplied controls.
     """
 
     base_station: tuple[float, ...]
@@ -30,7 +37,7 @@ class Config:
     motion_candidates: int = 1
     filter_name: str = "pmbm"
     # Independent random walk per sqrt(second), added to the motion prediction.
-    process_std: tuple[float, ...] = (0.25, 0.25, 0.0, 0.005, 0.25)
+    process_std: tuple[float, ...] = (0.25, 0.25, 0.25, 0.005, 0.25)
     measurement_std: tuple[float, ...] = (0.2, 0.015, 0.015, 0.015, 0.015)
     los_probability: float = 0.9
     detection_probability: float = 0.9
@@ -54,6 +61,8 @@ class Config:
     bp_landmark_particles: int = 128
     bp_max_iterations: int = 1000
     bp_tolerance: float = 1e-8
+    # Two hits add a point to iSAM2. This threshold only controls reporting.
+    isam2_min_hits: int = 3
 
     def __post_init__(self):
         for name, size in (
@@ -84,6 +93,8 @@ class Config:
             raise ValueError("Specify uncertainty in the prior or motion")
         if self.filter_name not in FILTERS:
             raise ValueError(f"Choose one of {', '.join(FILTERS)}")
+        if type(self.isam2_min_hits) is not int or self.isam2_min_hits < 2:
+            raise ValueError("isam2_min_hits must be an integer of at least two")
         if type(self.bp_landmark_particles) is not int or self.bp_landmark_particles < 2:
             raise ValueError("bp_landmark_particles must be an integer of at least two")
         if type(self.bp_max_iterations) is not int or self.bp_max_iterations < 1:
@@ -195,22 +206,32 @@ class Landmark:
 
 
 @dataclass(frozen=True)
+class PathMatch:
+    """iSAM2 decision for one input row. Labels originate at the first observation."""
+
+    kind: str  # BS, VA, SP, new or clutter
+    label: tuple[int, int] | None = None
+    hits: int = 0
+
+
+@dataclass(frozen=True)
 class Estimate:
-    """Posterior snapshot before resampling, plus ancestry for the next scan."""
+    """Online posterior. Only particle methods have samples and ancestry."""
 
     frame_id: int
     time_s: float
     mean: np.ndarray
     covariance: np.ndarray
     landmarks: tuple[Landmark, ...]
-    particles: np.ndarray
-    weights: np.ndarray
-    log_likelihoods: np.ndarray
-    log_proposal_correction: np.ndarray
-    effective_particles: float
-    ancestors: np.ndarray | None
-    hypothesis_counts: np.ndarray
-    converged: bool
+    particles: np.ndarray | None = None
+    weights: np.ndarray | None = None
+    log_likelihoods: np.ndarray | None = None
+    log_proposal_correction: np.ndarray | None = None
+    effective_particles: float | None = None
+    ancestors: np.ndarray | None = None
+    hypothesis_counts: np.ndarray | None = None
+    converged: bool = True
     # One row per predicted landmark. None in row zero denotes the known station.
     bp_labels: tuple[tuple[int, int] | None, ...] = ()
     bp_association: Association | None = None
+    isam2_association: tuple[PathMatch, ...] | None = None

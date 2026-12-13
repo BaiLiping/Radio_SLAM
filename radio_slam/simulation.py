@@ -26,7 +26,7 @@ def demo_config(**options) -> Config:
     return Config(
         base_station=(0.0, 0.0, 40.0),
         initial_mean=(69.0, -1.0, 0.0, 1.55, 299.0),
-        initial_std=(2.0, 2.0, 0.0, 0.04, 2.0),
+        initial_std=(2.0, 2.0, 2.0, 0.04, 2.0),
         **options,
     )
 
@@ -103,6 +103,7 @@ def score(estimates: list[Estimate], reference: Reference):
             frame_id=e.frame_id,
             time_s=e.time_s,
             position_m=float(np.linalg.norm(delta[:3])),
+            height_m=float(abs(delta[2])),
             heading_deg=float(abs(np.rad2deg(wrap(delta[3])))),
             clock_m=float(abs(delta[4])),
         )

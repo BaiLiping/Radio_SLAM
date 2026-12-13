@@ -3,8 +3,7 @@
 import numpy as np
 import pytest
 
-from radio_slam import FILTERS
-from radio_slam.comparison import ERRORS, comparison_table, run_lap, summarize
+from radio_slam.comparison import ERRORS, FILTERS, comparison_table, run_lap, summarize
 from radio_slam.simulation import demo_config
 
 
@@ -19,12 +18,13 @@ def laps():
 def test_frame_metrics_pair_equal_times_and_average_squares_only_within_one_frame(laps):
     first, second = laps
     summary = summarize([*reversed(first), *second])
-    assert len(summary) == 15
+    methods = len(FILTERS)
+    assert len(summary) == 3 * methods
     for i, row in enumerate(summary):
         assert (row["frame_id"], row["time_s"], row["case"], row["trials"]) == (
-            1 + i // 5,
-            (1 + i // 5) * 0.5,
-            FILTERS[i % 5],
+            1 + i // methods,
+            (1 + i // methods) * 0.5,
+            FILTERS[i % methods],
             2,
         )
         for field, dest in ERRORS.items():
@@ -34,7 +34,11 @@ def test_frame_metrics_pair_equal_times_and_average_squares_only_within_one_fram
         assert row["both_counts_correct"] == sum(
             x["va"] == x["sp"] == 4 for x in (first[i], second[i])
         )
-        assert row["mean_ess"] == pytest.approx((first[i]["ess"] + second[i]["ess"]) / 2)
+        assert row["height_rms_std_m"] > 0
+        if row["case"] == "isam2":
+            assert row["mean_ess"] is first[i]["ess"] is second[i]["ess"] is None
+        else:
+            assert row["mean_ess"] == pytest.approx((first[i]["ess"] + second[i]["ess"]) / 2)
 
 
 def test_comparison_rejects_misaligned_or_missing_observations(laps):
@@ -54,10 +58,15 @@ def test_comparison_rejects_misaligned_or_missing_observations(laps):
 def test_table_preserves_source_frame_and_rounded_ties(laps):
     rows = [
         dict(r, frame_id=27, time_s=13.5, position_error_m=x)
-        for r, x in zip(laps[0][:5], (1.1231, 1.1233, 1.124, 1.8, 2.0), strict=True)
+        for r, x in zip(
+            laps[0][: len(FILTERS)],
+            (1.1231, 1.1233, 1.124, 1.8, 2.0, 1.9)[: len(FILTERS)],
+            strict=True,
+        )
     ]
     assert comparison_table(rows, "position_error_m").splitlines()[-1] == (
         "| 27 | 13.5 | **1.123** | **1.123** | 1.124 | 1.800 | 2.000 |"
+        + (" 1.900 |" if "isam2" in FILTERS else "")
     )
 
 
@@ -69,7 +78,7 @@ def test_compare_command_writes_separate_demo_and_paired_results(tmp_path, monke
     from radio_slam.__main__ import main
 
     pytest.importorskip("matplotlib")
-    # Keep the CLI test short while still evaluating all five real backends.
+    # Keep the CLI test short while evaluating every installed backend.
     cfg = demo_config(
         particles=5, initial_candidates=3, motion_candidates=2, bp_landmark_particles=7
     )
@@ -97,13 +106,16 @@ def test_compare_command_writes_separate_demo_and_paired_results(tmp_path, monke
     demo = read_rows("demo-frames.csv")
     raw = read_rows("trial-frames.csv")
     summary = read_rows("frame-results.csv")
-    assert len(demo) == len(summary) == 15 and len(raw) == 30
+    assert len(demo) == len(summary) == 3 * len(FILTERS) and len(raw) == 6 * len(FILTERS)
+    assert {r["case"] for r in raw} == set(FILTERS)
+    assert all(float(r["height_std_m"]) > 0 for r in raw)
     assert {r["seed"] for r in demo} == {"7"}
     assert {r["seed"] for r in raw} == {"500", "501"}
     assert all(r["trials"] == "2" for r in summary)
     assert (tmp_path / "frame-results.png").read_bytes().startswith(b"\x89PNG")
     report = (tmp_path / "frame-results.md").read_text()
-    assert "500–501" in report and report.count("| Frame | Time (s) |") == 7
+    assert "500–501" in report and report.count("| Frame | Time (s) |") == 8
+    assert "Height RMSE" in report
     with pytest.raises(SystemExit):
         main(args)
     assert read_rows("frame-results.csv") == summary
