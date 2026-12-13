@@ -27,9 +27,9 @@ Resampling the receiver leaves the shared map intact.
 
 [Compare all 40 frames side by side](docs/frame-results.md#position-rmse-m)
 or download the [frame statistics](docs/frame-results.csv) and
-[default demo estimates](docs/demo-frames.csv). Each filter receives the
-same observations in each of 30 synthetic laps. Errors are root mean squares
-across laps at each frame.
+[default demo estimates](docs/demo-frames.csv). The [Python simulator](radio_slam/simulation.py)
+generates 30 laps. All five filters receive the same observations for each
+lap. Errors are root mean squares across laps at each frame.
 
 ![Position, heading, clock bias, 3D map errors and correct landmark counts for all five radio filters over 40 frames](docs/frame-results.png)
 
@@ -45,7 +45,7 @@ with `radio-slam compare --jobs 4 --output results/comparison`. The
 ## Run a lap
 
 Use Python 3.10 or newer and Git. From the repository root, install the package in
-a virtual environment. The example runs headlessly. MATLAB is optional.
+a virtual environment. The example runs headlessly.
 
 ```bash
 python3 -m venv .venv

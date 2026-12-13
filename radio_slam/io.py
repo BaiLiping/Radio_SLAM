@@ -148,39 +148,3 @@ def save_results(output, config, seed, estimates):
         [identity if e.ancestors is None else e.ancestors for e in estimates]
     )
     np.savez_compressed(output / "particles.npz", **arrays)
-
-
-def matlab_scans(
-    path,
-    *,
-    variable="measurements",
-    first_frame=1,
-    first_time,
-    period,
-    speed=0.0,
-    turn_rate=0.0,
-    climb_rate=0.0,
-):
-    """Import a MATLAB cell vector of 5 x M radio scans, with explicit timing.
-
-    Only the requested measurement variable is read. Cell zero corresponds
-    to first_time, independent of how a separate truth array is indexed.
-    """
-    from scipy.io import loadmat
-
-    if not 0 < period < np.inf:
-        raise ValueError("period must be positive and finite")
-    data = loadmat(path, variable_names=[variable])
-    if variable not in data:
-        raise ValueError(f"No measurement variable {variable!r} in {path}")
-    cells = data[variable]
-    if cells.dtype != object or cells.ndim != 2 or 1 not in cells.shape or not cells.size:
-        raise ValueError("Expected a nonempty MATLAB row or column cell vector")
-    for i, cell in enumerate(cells.ravel()):
-        if cell.shape == (0, 0):
-            cell = np.empty((5, 0))
-        if cell.ndim != 2 or cell.shape[0] != 5 or not np.isrealobj(cell):
-            raise ValueError(f"Expected a real 5 by M path matrix at MATLAB cell {i + 1}")
-        yield Scan(
-            first_frame + i, first_time + i * period, cell.T, speed, turn_rate, climb_rate
-        )

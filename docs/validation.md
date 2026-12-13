@@ -1,4 +1,4 @@
-# Validation and MATLAB replay
+# Validation and replay
 
 [Quick start](../README.md) · [Filter model](method.md) · [Benchmark driver](../scripts/benchmark.py)
 
@@ -15,7 +15,7 @@ The first estimate is for frame 1 at 0.5 s. A scan at the prior time would
 instead be an update without motion. The prior has an offset and uncertainty.
 Reference poses, landmark coordinates and association labels never enter
 the filter. The scorer checks source IDs and timestamps for exact alignment.
-Tests cover empty scans, irregular IDs, 41 input cells, changing receiver
+Tests cover empty scans, irregular IDs, 41-scan replays, changing receiver
 height, poisoned reference arrays, conditional likelihoods and pose correction
 from a reobserved scatterer without a direct path.
 
@@ -105,29 +105,19 @@ radio-slam compare --jobs 4 --output results/comparison
 The second command regenerates the frame tables, plot and three CSV files.
 It requires the plotting extra. The two commands can run independently.
 
-## Import a MATLAB cell vector
+## Replay saved scans
 
-For a fixed sampling interval, store the unordered path matrices in a
-row or column cell vector, one **5 × M** matrix per scan. Use a MAT file
-readable by SciPy, such as a file saved with `-v7`. Supply the name of the
-measurement variable, the actual first frame and time, and the controls.
-This example assumes the same timing and receiver model as the demo.
+Each [JSONL record](../README.md#supply-your-own-scans) carries its own frame
+ID, timestamp and controls. The filter processes every record once, including
+empty scans. The initial prior does not create an extra output frame.
 
 ```bash
-radio-slam convert-matlab --input data/paths.mat --variable paths \
-  --first-frame 1 --first-time 0.5 --period 0.5 --speed 22.22 \
-  --turn-rate 0.3141592653589793 --output data/paths.jsonl
-radio-slam replay --config examples/lap.json --scans data/paths.jsonl \
-  --output results/from-matlab --plot
+radio-slam demo --frames 41 --output results/lap41
+radio-slam replay --config results/lap41/config.json --scans results/lap41/scans.jsonl \
+  --output results/replayed41
+cmp results/lap41/estimates.jsonl results/replayed41/estimates.jsonl
 ```
 
-Use `--filter bp-pf` or `--filter bp-ekf` on the replay command to process
-the same JSONL observations with the shared-map filter.
-
-The converter reads only the named variable. It transposes each 5 × M
-matrix into M paths, preserves empty cells and keeps all source frames.
-If a separate truth array includes a prior in its first column and the
-first measurement follows a motion step, scan i corresponds to column i+1
-in MATLAB indexing. A 41st observation in this example is at 20.5 s.
-For irregular timestamps or variable controls, write the
-[JSONL schema](../README.md#supply-your-own-scans) directly.
+With the demo's 0.5 s sampling interval, frame 40 is at 20 s and frame 41
+is at 20.5 s. The [replay checks](../tests/test_replay.py) verify that
+appending frame 41 preserves the preceding 40 estimates for all five filters.

@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 
 from .io import (
-    matlab_scans,
     read_config,
     read_scans,
     save_results,
@@ -21,25 +20,6 @@ from .slam import RadioSLAM
 
 def run(args):
     output = args.output
-    if args.command == "convert-matlab":
-        if output.exists():
-            raise ValueError(f"Choose a new output file ({output} already exists)")
-        scans = list(
-            matlab_scans(
-                args.input,
-                variable=args.variable,
-                first_frame=args.first_frame,
-                first_time=args.first_time,
-                period=args.period,
-                speed=args.speed,
-                turn_rate=args.turn_rate,
-                climb_rate=args.climb_rate,
-            )
-        )
-        output.parent.mkdir(exist_ok=True, parents=True)
-        write_jsonl(output, map(scan_record, scans))
-        print(f"Saved {len(scans)} scans to {output}")
-        return
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(f"Choose an empty output directory ({output} already contains data)")
     if args.command == "compare":
@@ -148,20 +128,6 @@ def main(argv=None):
         "--config", type=Path, required=True, help="JSON with config and filter_seed"
     )
     replay.add_argument("--scans", type=Path, required=True, help="One JSON record per scan")
-    convert = commands.add_parser(
-        "convert-matlab", help="Convert a 5 by M measurement cell vector to JSONL"
-    )
-    convert.add_argument("--input", type=Path, required=True)
-    convert.add_argument("--variable", default="measurements")
-    convert.add_argument("--first-frame", type=int, default=1)
-    convert.add_argument(
-        "--first-time", type=float, required=True, help="Time of first scan in seconds"
-    )
-    convert.add_argument("--period", type=float, required=True, help="Seconds between scans")
-    convert.add_argument("--speed", type=float, default=0.0, help="Horizontal speed in m/s")
-    convert.add_argument("--turn-rate", type=float, default=0.0, help="Yaw rate in rad/s")
-    convert.add_argument("--climb-rate", type=float, default=0.0, help="Vertical speed in m/s")
-    convert.add_argument("--output", type=Path, required=True, help="New JSONL file")
     for command in (demo, replay):
         command.add_argument(
             "--filter", choices=FILTERS, help="Map backend (default pmbm or replay config)"

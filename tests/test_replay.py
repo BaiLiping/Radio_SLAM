@@ -10,7 +10,7 @@ import pytest
 from radio_slam import BP_FILTERS, FILTERS, Scan
 from radio_slam.__main__ import main
 from radio_slam.io import read_config, read_scans, scan_record, write_json, write_jsonl
-from radio_slam.simulation import demo_config
+from radio_slam.simulation import demo_config, simulate
 
 
 @pytest.mark.parametrize("name", FILTERS)
@@ -197,73 +197,33 @@ def test_headless_plot_both_modes(tmp_path):
         assert (folder / "overview.png").read_bytes().startswith(b"\x89PNG")
 
 
-@pytest.mark.parametrize("transpose", [True, False])
-def test_matlab_conversion_preserves_empty_cells_and_41st_scan(tmp_path, transpose):
-    from unittest.mock import patch
-
-    from scipy.io import loadmat, savemat
-
-    source, output = tmp_path / "source.mat", tmp_path / "scans.jsonl"
-    cells = np.empty((1, 41), dtype=object)
-    for i in range(41):
-        cells[0, i] = np.full((5, 1), i, dtype=float)
-    cells[0, 2] = np.empty((0, 0))
-    cells[0, 3] = np.arange(15.0).reshape(5, 3)
-    savemat(
-        source,
-        {
-            "measurements": cells.T if transpose else cells,
-            "reference_trajectory": np.full((4, 42), np.nan),
-            "true_associations": [1, 2, 3],
-        },
+@pytest.mark.parametrize("name", FILTERS)
+def test_jsonl_replay_keeps_empty_scans_and_appends_frame_41(tmp_path, name):
+    cfg = demo_config(
+        particles=4,
+        initial_candidates=2,
+        motion_candidates=2,
+        bp_landmark_particles=8,
+        filter_name=name,
     )
-    with patch("scipy.io.loadmat", wraps=loadmat) as reader:
-        main(
-            [
-                "convert-matlab",
-                "--input",
-                str(source),
-                "--first-time",
-                "0.5",
-                "--period",
-                "0.5",
-                "--speed",
-                "22.22",
-                "--turn-rate",
-                "0.314159",
-                "--output",
-                str(output),
-            ]
-        )
-    reader.assert_called_once_with(source, variable_names=["measurements"])
-    scans = list(read_scans(output))
-    assert len(scans) == 41 and scans[0].time_s == 0.5
-    assert scans[2].measurements.shape == (0, 5)
-    np.testing.assert_array_equal(scans[3].measurements, cells[0, 3].T)
-    last = scans[-1]
-    assert (last.frame_id, last.time_s, last.speed, last.turn_rate) == (
-        41,
-        20.5,
-        22.22,
-        0.314159,
-    )
-    assert last.measurements.shape == (1, 5)
-    assert not last.measurements.flags.writeable
+    scans, _ = simulate(cfg, frames=41)
+    scans[2] = replace(scans[2], measurements=[])
+    settings = tmp_path / "config.json"
+    write_json(settings, dict(config=asdict(cfg), filter_seed=123))
 
+    def replay(length):
+        path = tmp_path / f"scans{length}.jsonl"
+        out = tmp_path / f"run{length}"
+        write_jsonl(path, map(scan_record, scans[:length]))
+        main(["replay", "--config", str(settings), "--scans", str(path), "--output", str(out)])
+        return (out / "estimates.jsonl").read_bytes().splitlines()
 
-def test_matlab_conversion_rejects_bad_column_layout(tmp_path):
-    from scipy.io import savemat
-
-    from radio_slam.io import matlab_scans
-
-    source = tmp_path / "input.mat"
-    cells = np.empty((1, 1), dtype=object)
-    cells[0, 0] = np.ones((3, 5))
-    savemat(source, {"paths": cells})
-    with pytest.raises(ValueError, match="cell 1"):
-        list(matlab_scans(source, variable="paths", first_time=0, period=1))
-    with pytest.raises(ValueError, match="No measurement variable"):
-        list(matlab_scans(source, first_time=0, period=1))
+    first = replay(40)
+    extended = replay(41)
+    assert first == extended[:40]
+    records = [json.loads(line) for line in extended]
+    assert [r["frame_id"] for r in records] == list(range(1, 42))
+    assert [r["time_s"] for r in records] == [i * 0.5 for i in range(1, 42)]
 
 
 def test_bp_iteration_limit_and_particle_budget_are_saved_and_reported(tmp_path, capsys):
