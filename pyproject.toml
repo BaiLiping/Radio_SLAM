@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "radio-slam"
+version = "0.1.0"
+description = "Radio SLAM with particle-conditioned RFS landmark maps"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.23",
+  "scipy>=1.10",
+  "rfs-filters @ git+https://github.com/BaiLiping/RFS_Filters.git@d3385123b78e9f7b09f10db572a28b0ef04fa35b",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "ruff>=0.9", "build>=1.2"]
+plot = ["matplotlib>=3.8"]
+
+[project.scripts]
+radio-slam = "radio_slam.__main__:main"
+
+[tool.setuptools]
+packages = ["radio_slam"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 96
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]

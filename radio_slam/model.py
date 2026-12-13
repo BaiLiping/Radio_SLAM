@@ -1,0 +1,198 @@
+"""Public radio scan, prior, and posterior data contracts."""
+
+from dataclasses import dataclass
+from numbers import Integral, Real
+
+import numpy as np
+from rfs_filters.util.gaussian import Gaussian
+
+
+@dataclass(frozen=True)
+class Config:
+    """Prior and noise standard deviations follow the corresponding state order.
+
+    UE state is [x, y, z, heading, clock bias in metres]. Set a zero vertical
+    prior and process spread for a vehicle travelling at fixed height.
+    """
+
+    base_station: tuple[float, ...]
+    initial_mean: tuple[float, ...]
+    initial_std: tuple[float, ...]
+    initial_time: float = 0.0
+    particles: int = 64
+    # Draw this many prior candidates per particle for a guided first scan.
+    initial_candidates: int = 1
+    motion_candidates: int = 1
+    filter_name: str = "pmbm"
+    # Independent random walk per sqrt(second), added to the motion prediction.
+    process_std: tuple[float, ...] = (0.25, 0.25, 0.0, 0.005, 0.25)
+    measurement_std: tuple[float, ...] = (0.2, 0.015, 0.015, 0.015, 0.015)
+    los_probability: float = 0.9
+    detection_probability: float = 0.9
+    scatterer_range: float | None = None
+    survival_probability: float = 0.99
+    clutter_density: float = 1 / (400 * 4 * np.pi**4)
+    # Optional independent Poisson clutter from uniformly distributed 3D scatterers.
+    clutter_box: tuple[tuple[float, ...], tuple[float, ...]] | None = None
+    box_clutter_rate: float = 1.0
+    gate: float = 25.0
+    # Two diffuse spatial Poisson priors centered at the known station. VA, SP order.
+    prior_std: tuple[float, float] = (150.0, 80.0)
+    initial_mass: tuple[float, float] = (4.0, 4.0)
+    birth_mass: tuple[float, float] = (0.05, 0.05)
+    max_hypotheses: int = 12
+    hypothesis_threshold: float = 1e-4
+    existence_threshold: float = 1e-4
+    extraction_threshold: float = 0.5
+    resample_ratio: float = 0.5
+
+    def __post_init__(self):
+        for name, size in (
+            ("base_station", 3),
+            ("initial_mean", 5),
+            ("initial_std", 5),
+            ("process_std", 5),
+            ("measurement_std", 5),
+            ("prior_std", 2),
+            ("initial_mass", 2),
+            ("birth_mass", 2),
+        ):
+            value = np.asarray(getattr(self, name), dtype=float)
+            if value.shape != (size,) or not np.isfinite(value).all():
+                raise ValueError(f"{name} requires {size} finite numbers")
+            if name in ("measurement_std", "prior_std") and (value <= 0).any():
+                raise ValueError(f"{name} must be positive")
+            if name not in ("base_station", "initial_mean") and (value < 0).any():
+                raise ValueError(f"{name} must be nonnegative")
+            object.__setattr__(self, name, tuple(value.tolist()))
+        if type(self.particles) is not int or self.particles < 2:
+            raise ValueError("Use at least two particles for SLAM")
+        if type(self.initial_candidates) is not int or self.initial_candidates < 1:
+            raise ValueError("initial_candidates must be a positive integer")
+        if type(self.motion_candidates) is not int or self.motion_candidates < 1:
+            raise ValueError("motion_candidates must be a positive integer")
+        if not any(self.initial_std) and not any(self.process_std):
+            raise ValueError("Specify uncertainty in the prior or motion")
+        if self.filter_name not in ("pmbm", "gnn-pmb", "pmb"):
+            raise ValueError("Choose pmbm, gnn-pmb or pmb")
+        if type(self.max_hypotheses) is not int or self.max_hypotheses < 1:
+            raise ValueError("max_hypotheses must be a positive integer")
+        if not np.isfinite(self.initial_time) or not 0 < self.clutter_density < np.inf:
+            raise ValueError("Check initial time and clutter density")
+        if self.scatterer_range is not None and not 0 < self.scatterer_range < np.inf:
+            raise ValueError("scatterer_range must be positive and finite or None")
+        if self.clutter_box is not None:
+            bounds = np.asarray(self.clutter_box, dtype=float)
+            if (
+                bounds.shape != (2, 3)
+                or not np.isfinite(bounds).all()
+                or (bounds[0] >= bounds[1]).any()
+            ):
+                raise ValueError("clutter_box needs increasing lower and upper xyz bounds")
+            object.__setattr__(self, "clutter_box", tuple(tuple(b) for b in bounds.tolist()))
+        if not 0 <= self.box_clutter_rate < np.inf:
+            raise ValueError("box_clutter_rate must be nonnegative and finite")
+        if not 0 < self.gate < np.inf:
+            raise ValueError("gate must be finite and positive")
+        if not 0 <= self.los_probability < 1 or not 0 <= self.detection_probability < 1:
+            raise ValueError("Detection probabilities must be in [0, 1)")
+        if not 0 <= self.survival_probability <= 1 or not 0 <= self.resample_ratio <= 1:
+            raise ValueError("Survival probability and resampling ratio must be in [0, 1]")
+        if (
+            not 0 <= self.hypothesis_threshold < 1
+            or not 0 <= self.existence_threshold <= self.extraction_threshold < 1
+        ):
+            raise ValueError("Check pruning and extraction thresholds")
+
+
+@dataclass(frozen=True)
+class Scan:
+    """One timestamp and its unordered radio paths. Controls span the preceding interval."""
+
+    frame_id: int
+    time_s: float
+    measurements: np.ndarray
+    speed: float = 0.0
+    turn_rate: float = 0.0
+    climb_rate: float = 0.0
+    covariance: np.ndarray | None = None
+
+    def __post_init__(self):
+        if (
+            not isinstance(self.frame_id, Integral)
+            or isinstance(self.frame_id, bool)
+            or self.frame_id < 0
+        ):
+            raise ValueError("frame_id must be a nonnegative integer")
+        object.__setattr__(self, "frame_id", int(self.frame_id))
+        for name in ("time_s", "speed", "turn_rate", "climb_rate"):
+            value = getattr(self, name)
+            if not isinstance(value, Real) or isinstance(value, bool) or not np.isfinite(value):
+                raise ValueError(f"{name} must be a finite number")
+            object.__setattr__(self, name, float(value))
+        z = np.array(self.measurements, dtype=float, copy=True)
+        if z.shape == (0,):
+            z = z.reshape(0, 5)
+        if z.ndim != 2 or z.shape[1] != 5 or not np.isfinite(z).all():
+            raise ValueError("Expected a finite (paths, 5) radio scan")
+        z.setflags(write=False)
+        object.__setattr__(self, "measurements", z)
+        if self.covariance is not None:
+            r = np.array(self.covariance, dtype=float, copy=True)
+            if not len(z) and r.shape == (0,):
+                r = r.reshape(0, 5, 5)
+            if r.shape not in ((5, 5), (len(z), 5, 5)) or not np.isfinite(r).all():
+                raise ValueError("Expected one finite 5x5 covariance or one per path")
+            if not np.allclose(r, r.swapaxes(-1, -2), rtol=1e-10, atol=1e-12) or np.any(
+                np.linalg.eigvalsh(r) <= 0
+            ):
+                raise ValueError("Radio covariance must be symmetric positive definite")
+            r.setflags(write=False)
+            object.__setattr__(self, "covariance", r)
+
+
+@dataclass(frozen=True)
+class Mode:
+    """A location conditional on one physical interpretation of a path."""
+
+    kind: str
+    probability: float
+    state: Gaussian
+
+    def __post_init__(self):
+        # Shared hypotheses and resampled offspring must never write through
+        # an ancestor's Gaussian or a returned estimate.
+        self.state.mean.setflags(write=False)
+        self.state.covariance.setflags(write=False)
+
+
+@dataclass(frozen=True, eq=False)
+class Landmark:
+    """Marked Bernoulli. The label is the birth frame and path index, or None for the BS."""
+
+    label: tuple[int, int] | None
+    existence: float
+    modes: tuple[Mode, ...]
+
+    @property
+    def best(self):
+        return max(self.modes, key=lambda mode: mode.probability)
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """Posterior snapshot before resampling, plus ancestry for the next scan."""
+
+    frame_id: int
+    time_s: float
+    mean: np.ndarray
+    covariance: np.ndarray
+    landmarks: tuple[Landmark, ...]
+    particles: np.ndarray
+    weights: np.ndarray
+    log_likelihoods: np.ndarray
+    log_proposal_correction: np.ndarray
+    effective_particles: float
+    ancestors: np.ndarray | None
+    hypothesis_counts: np.ndarray
+    converged: bool

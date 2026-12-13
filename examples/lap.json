@@ -1,0 +1,68 @@
+{
+  "config": {
+    "base_station": [
+      0.0,
+      0.0,
+      40.0
+    ],
+    "initial_mean": [
+      69.0,
+      -1.0,
+      0.0,
+      1.55,
+      299.0
+    ],
+    "initial_std": [
+      2.0,
+      2.0,
+      0.0,
+      0.04,
+      2.0
+    ],
+    "initial_time": 0.0,
+    "particles": 64,
+    "initial_candidates": 64,
+    "motion_candidates": 32,
+    "filter_name": "pmbm",
+    "process_std": [
+      0.25,
+      0.25,
+      0.0,
+      0.005,
+      0.25
+    ],
+    "measurement_std": [
+      0.2,
+      0.015,
+      0.015,
+      0.015,
+      0.015
+    ],
+    "los_probability": 0.9,
+    "detection_probability": 0.9,
+    "scatterer_range": 50.0,
+    "survival_probability": 0.99,
+    "clutter_density": 6.416238909177711e-06,
+    "clutter_box": null,
+    "box_clutter_rate": 1.0,
+    "gate": 25.0,
+    "prior_std": [
+      150.0,
+      80.0
+    ],
+    "initial_mass": [
+      4.0,
+      4.0
+    ],
+    "birth_mass": [
+      0.05,
+      0.05
+    ],
+    "max_hypotheses": 12,
+    "hypothesis_threshold": 0.0001,
+    "existence_threshold": 0.0001,
+    "extraction_threshold": 0.5,
+    "resample_ratio": 0.5
+  },
+  "filter_seed": 123
+}
