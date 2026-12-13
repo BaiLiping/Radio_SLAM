@@ -5,20 +5,20 @@ Estimate a moving receiver's 3D position, heading and clock bias while building 
 of radio paths**. The inputs are a known base station, an uncertain initial pose,
 motion controls and radio observations.
 
-**Landmark identities and path types are unknown.** Choose one of six methods.
+**Landmark identities and path types are unknown.** By default,
+[GTSAM iSAM2](docs/method.md#gtsam-isam2) estimates receiver states and landmarks
+jointly in an incremental factor graph. The five alternatives from
 [RFS_Filters](https://github.com/BaiLiping/RFS_Filters/tree/d3385123b78e9f7b09f10db572a28b0ef04fa35b)
 and [BP_Filter](https://github.com/BaiLiping/BP_Filters) use receiver (UE) particles.
-[GTSAM iSAM2](docs/method.md#gtsam-isam2) estimates receiver states and landmarks
-jointly in an incremental factor graph.
 
 | Filter | Package | How the map informs the receiver |
 | --- | --- | --- |
-| `pmbm` (default) | RFS_Filters | Score each receiver particle using up to 12 joint assignment histories by default. |
+| `isam2` (default) | GTSAM 4.3 | Match unlabelled paths with a discrete factor graph, then update the joint trajectory and 3D map with iSAM2. |
+| `pmbm` | RFS_Filters | Score each receiver particle using up to `max_hypotheses` joint assignment histories (12 in the demo). |
 | `gnn-pmb` | RFS_Filters | Keep one highest-weight joint history per receiver particle. |
 | `pmb` | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
 | `bp-ekf` | BP_Filter | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
 | `bp-pf` | BP_Filter | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
-| `isam2` | GTSAM 4.3 | Match unlabelled paths with a discrete factor graph, then update the joint trajectory and 3D map with iSAM2. |
 
 ## Run iSAM2
 
@@ -27,14 +27,14 @@ Use Python 3.12 and Git for the tested setup. From the repository root run
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[dev,plot,isam2]"
-radio-slam demo --filter isam2 --output results/isam2 --plot
+python -m pip install -e ".[dev,plot]"
+radio-slam demo --output results/lap --plot
 ```
 
-In an existing environment, install the extra with `python -m pip install -e ".[isam2]"`.
-The [GTSAM 4.3.0 wheels](https://pypi.org/project/gtsam/4.3.0/#files) cover
-CPython 3.11–3.14 on Linux and macOS. The five particle methods also support
-Python 3.10 with `python -m pip install -e ".[dev,plot]"`.
+A standard install includes [GTSAM 4.3.0](https://pypi.org/project/gtsam/4.3.0/#files)
+on supported Linux and macOS systems with CPython 3.11–3.14. On Python 3.10
+or systems without GTSAM, select a particle method explicitly, for example
+`radio-slam demo --filter pmbm --output results/pmbm`.
 
 The iSAM2 backend checks whether each path is direct, comes from an
 existing or new landmark, or is clutter. A second matching observation adds a
@@ -63,39 +63,36 @@ iSAM2 reached 11 correct laps at frame 29 and all 30 at frame 38.
 Regenerate the tables, plot and CSV files with
 `radio-slam compare --jobs 4 --output results/comparison`. The
 [trial records](docs/trial-frames.csv) include all 7,200 individual estimates.
-Without the `isam2` extra the comparison runs the five particle methods.
+Without GTSAM the comparison runs the five particle methods.
 
-## Run a lap
+## Replay a lap
 
-After [installation](#run-isam2), run the default PMBM example headlessly.
+Open `results/lap/overview.png` from the [iSAM2 demo](#run-isam2). The demo
+starts from an offset prior at 0 s and uses a noisy 3D trajectory, a 50 m
+scatterer visibility radius, random missed detections and clutter. Scans
+**1 through 40** run from 0.5 s to 20 s. With simulation seed 7, iSAM2
+recovers four virtual anchors and four scatterers at the last scan.
+See [the paired trials](docs/validation.md) for variability.
 
-```bash
-radio-slam demo --output results/lap --plot
-```
+![Default iSAM2 lap with a trajectory, final map, receiver errors and 3D map errors](docs/lap.png)
 
-Open `results/lap/overview.png`. The demo starts from an offset prior at 0 s.
-It uses 64 receiver particles, a noisy 3D trajectory, a 50 m scatterer visibility
-radius, random missed detections and clutter. Scans **1 through 40** run from
-0.5 s to 20 s. The simulator and particle filter have independent seeds, 7 and
-123. The default example recovers four virtual anchors and four scatterers at
-the last scan. See [the paired trials](docs/validation.md) for variability.
-
-![One 40-scan synthetic lap with a trajectory, final map, receiver errors and 3D map errors](docs/lap.png)
+Replay uses the saved `config.filter_name` when present and defaults to
+`isam2` when the field is absent. The following commands reproduce the demo
+estimates and check that they match byte for byte.
 
 ```bash
-radio-slam demo --filter pmb --particles 128 --output results/pmb
-radio-slam demo --filter gnn-pmb --output results/single
 radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
   --output results/replayed --plot
 cmp results/lap/estimates.jsonl results/replayed/estimates.jsonl
 ```
 
-To compare iSAM2 and both BP methods with PMBM on the **same observations**, override
-`--filter` on replay. The saved input files stay unchanged.
+To compare PMBM and both BP methods with iSAM2 on the **same observations**,
+override `--filter` on replay. The saved input files stay unchanged.
+These particle methods use 64 receiver particles and seed 123 in the demo.
 
 ```bash
 radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
-  --filter isam2 --output results/isam2-replay --plot
+  --filter pmbm --output results/pmbm-replay --plot
 radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
   --filter bp-ekf --output results/bp-ekf --plot
 radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
@@ -103,9 +100,13 @@ radio-slam replay --config results/lap/config.json --scans results/lap/scans.jso
 ```
 
 The same filter names work with `demo` and the Python `Config.filter_name`
-setting. For example, `radio-slam demo --filter bp-pf --particles 64 --output results/pf`
-uses 64 UE particles and the default 128 samples per landmark type. Both
-BP modes accept `--bp-max-iterations` and `--bp-tolerance`.
+setting. BP-PF uses 128 samples per landmark type by default. Both BP modes
+accept `--bp-max-iterations` and `--bp-tolerance`.
+
+```bash
+radio-slam demo --filter pmb --particles 128 --output results/pmb
+radio-slam demo --filter gnn-pmb --output results/single
+```
 
 Use a new or empty output directory for each run. Replaying a demo in the same
 environment uses only the saved configuration and scans. Reference states and

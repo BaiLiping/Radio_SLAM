@@ -23,7 +23,7 @@
     "particles": 64,
     "initial_candidates": 64,
     "motion_candidates": 32,
-    "filter_name": "pmbm",
+    "filter_name": "isam2",
     "process_std": [
       0.25,
       0.25,

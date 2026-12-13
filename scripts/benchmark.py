@@ -26,10 +26,14 @@ def trial(seed):
     for name in CASES[1:]:
         if name == "direct":
             cfg = replace(
-                config, initial_mass=(0.0, 0.0), birth_mass=(0.0, 0.0), clutter_box=None
+                config,
+                filter_name="pmbm",
+                initial_mass=(0.0, 0.0),
+                birth_mass=(0.0, 0.0),
+                clutter_box=None,
             )
         elif name == "pmbm-prior":
-            cfg = replace(config, initial_candidates=1, motion_candidates=1)
+            cfg = replace(config, filter_name="pmbm", initial_candidates=1, motion_candidates=1)
         else:
             cfg = replace(config, filter_name=name)
         slam = RadioSLAM(cfg, seed=seed + 1000)

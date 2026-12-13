@@ -3,6 +3,7 @@
 import csv
 import json
 from dataclasses import asdict, replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,6 +12,29 @@ from radio_slam import BP_FILTERS, FILTERS, PARTICLE_FILTERS, RadioSLAM, Scan, a
 from radio_slam.__main__ import main
 from radio_slam.io import read_config, read_scans, scan_record, write_json, write_jsonl
 from radio_slam.simulation import demo_config, simulate
+
+
+def test_default_config_and_lap_example_use_isam2(tmp_path):
+    cfg = demo_config()
+    assert cfg.filter_name == "isam2"
+    example = Path(__file__).resolve().parents[1] / "examples" / "lap.json"
+    assert read_config(example) == (cfg, 123)
+    settings = asdict(cfg)
+    del settings["filter_name"]
+    path = tmp_path / "config.json"
+    write_json(path, dict(config=settings, filter_seed=123))
+    assert read_config(path) == (cfg, 123)
+
+
+def test_demo_defaults_to_isam2(tmp_path):
+    pytest.importorskip("gtsam")
+    main(["demo", "--frames", "2", "--output", str(tmp_path)])
+    assert read_config(tmp_path / "config.json")[0].filter_name == "isam2"
+    assert not (tmp_path / "particles.npz").exists()
+    assert all(
+        "isam2" in json.loads(row)
+        for row in (tmp_path / "estimates.jsonl").read_text().splitlines()
+    )
 
 
 @pytest.mark.parametrize("name", available_filters())
@@ -126,7 +150,8 @@ def test_replay_refuses_truth_or_labels(tmp_path, unknown):
 def test_empty_input_and_existing_output_are_reported(tmp_path, capsys):
     config, scans = tmp_path / "config.json", tmp_path / "empty.jsonl"
     scans.touch()
-    write_json(config, dict(config=asdict(demo_config(particles=4)), filter_seed=1))
+    cfg = demo_config(filter_name="pmbm", particles=4)
+    write_json(config, dict(config=asdict(cfg), filter_seed=1))
     with pytest.raises(SystemExit):
         main(
             [
@@ -230,15 +255,15 @@ def test_headless_plot_both_modes(tmp_path, name):
         assert (folder / "overview.png").read_bytes().startswith(b"\x89PNG")
 
 
-def test_missing_optional_dependency_preserves_particle_methods(monkeypatch, tmp_path, capsys):
+def test_missing_gtsam_requires_explicit_particle_filter(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("radio_slam.model.find_spec", lambda name: None)
     assert "isam2" in FILTERS
     assert available_filters() == PARTICLE_FILTERS
     out = tmp_path / "isam2"
     with pytest.raises(SystemExit):
-        main(["demo", "--filter", "isam2", "--output", str(out)])
+        main(["demo", "--output", str(out)])
     assert ".[isam2]" in capsys.readouterr().err and not out.exists()
-    assert RadioSLAM(demo_config()).step(Scan(0, 0, [])).weights is not None
+    assert RadioSLAM(demo_config(filter_name="pmbm")).step(Scan(0, 0, [])).weights is not None
 
 
 @pytest.mark.parametrize("name", available_filters())

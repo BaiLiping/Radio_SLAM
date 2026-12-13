@@ -113,7 +113,9 @@ def test_reobserved_scatterer_corrects_pose_without_any_direct_path(name):
 
 
 def test_guided_sampling_corrects_selection_and_supports_per_ray_noise():
-    cfg = demo_config(particles=8, initial_candidates=6, motion_candidates=1)
+    cfg = demo_config(
+        filter_name="pmbm", particles=8, initial_candidates=6, motion_candidates=1
+    )
     poses = np.random.default_rng(42).normal(cfg.initial_mean, cfg.initial_std, (48, 5))
     noise = np.diag(np.square(cfg.measurement_std))
     paths = measurement("BS", None, poses[[6, 33]], cfg.base_station)
@@ -141,7 +143,7 @@ def test_guided_sampling_corrects_selection_and_supports_per_ray_noise():
 
 
 def test_resampling_uses_one_snapshot_and_preserves_returned_posterior():
-    cfg = demo_config(particles=24, resample_ratio=1)
+    cfg = demo_config(filter_name="pmbm", particles=24, resample_ratio=1)
     scans, _ = simulate(cfg, frames=2)
     slam = RadioSLAM(cfg, seed=2)
     first = slam.step(scans[0])

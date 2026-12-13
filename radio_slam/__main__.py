@@ -14,7 +14,7 @@ from .io import (
     write_csv,
     write_jsonl,
 )
-from .model import FILTERS
+from .model import FILTERS, Config
 from .slam import RadioSLAM
 
 
@@ -102,8 +102,14 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    methods = sorted(FILTERS, key=lambda name: name != Config.filter_name)
     demo = commands.add_parser("demo", help="Run the synthetic one-lap example")
-    demo.add_argument("--particles", type=int, default=64)
+    demo.add_argument(
+        "--filter", choices=methods, help=f"SLAM method (default {Config.filter_name})"
+    )
+    demo.add_argument(
+        "--particles", type=int, default=64, help="Receiver particles for RFS and BP"
+    )
     demo.add_argument(
         "--initial-candidates",
         type=int,
@@ -127,7 +133,7 @@ def main(argv=None):
     demo.add_argument("--frames", type=int, default=40)
     compare = commands.add_parser(
         "compare",
-        help="Compare all installed methods on paired laps, including iSAM2 with the isam2 extra",
+        help="Compare all installed methods on paired laps",
     )
     compare.add_argument("--trials", type=int, default=30, help="Paired laps, default 30")
     compare.add_argument("--first-seed", type=int, default=300, help="First simulation seed")
@@ -140,10 +146,12 @@ def main(argv=None):
         "--config", type=Path, required=True, help="JSON with config and filter_seed"
     )
     replay.add_argument("--scans", type=Path, required=True, help="One JSON record per scan")
+    replay.add_argument(
+        "--filter",
+        choices=methods,
+        help=f"Override config.filter_name (defaults to {Config.filter_name} if omitted from JSON)",
+    )
     for command in (demo, replay):
-        command.add_argument(
-            "--filter", choices=FILTERS, help="SLAM method (default pmbm or replay config)"
-        )
         command.add_argument(
             "--isam2-min-hits",
             type=int,

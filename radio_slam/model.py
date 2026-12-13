@@ -15,7 +15,7 @@ FILTERS = PARTICLE_FILTERS + ("isam2",)
 
 
 def available_filters():
-    """Include the optional smoother in paired runs when GTSAM is installed."""
+    """Include iSAM2 in paired runs when GTSAM is installed."""
     return FILTERS if find_spec("gtsam") is not None else PARTICLE_FILTERS
 
 
@@ -35,7 +35,7 @@ class Config:
     # Draw this many prior candidates per particle for a guided first scan.
     initial_candidates: int = 1
     motion_candidates: int = 1
-    filter_name: str = "pmbm"
+    filter_name: str = "isam2"
     # Independent random walk per sqrt(second), added to the motion prediction.
     process_std: tuple[float, ...] = (0.25, 0.25, 0.25, 0.005, 0.25)
     measurement_std: tuple[float, ...] = (0.2, 0.015, 0.015, 0.015, 0.015)

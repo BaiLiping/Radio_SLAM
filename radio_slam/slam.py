@@ -73,9 +73,12 @@ class RadioSLAM:
         self.noise = np.diag(np.square(config.measurement_std))
         self.smoother = None
         if config.filter_name == "isam2":
-            # Keep GTSAM optional and the particle backends independent of it.
+            # Load GTSAM only for iSAM2 so particle methods can run without it.
             if "isam2" not in available_filters():
-                raise ValueError('Install GTSAM 4.3 with pip install -e ".[isam2]"')
+                raise ValueError(
+                    'iSAM2 requires GTSAM 4.3. Install it with pip install -e ".[isam2]" '
+                    "on a supported platform or select a particle method with --filter."
+                )
             from .isam2 import ISAM2SLAM
 
             self.smoother = ISAM2SLAM(config)
