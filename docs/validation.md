@@ -8,7 +8,7 @@ The example uses a time-zero prior, 0.5 s sampling, a speed of 22.22 m/s
 and a yaw rate of π/10 rad/s. One nominal turn therefore takes 20 s or
 40 updates. These settings follow the single-vehicle motion in
 [Kim et al., Section VI-A](https://research.chalmers.se/publication/517997/file/517997_Fulltext.pdf).
-The [simulator](../radio_slam/simulation.py) adds process noise on all five
+The [simulator](../radio_slam/experiments/simulation.py) adds process noise on all five
 receiver coordinates and creates unlabelled paths with independent missed
 detections and clutter. Zero commanded climb still produces a varying
 height. All six methods use 2 m prior standard deviation on each position

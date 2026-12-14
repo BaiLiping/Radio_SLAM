@@ -5,17 +5,20 @@ Estimate a moving receiver's 3D position, heading and clock bias while building 
 of radio paths. The inputs are a known base station pose, an uncertain initial pose,
 motion controls(can be made unknown in the future) and radio observations.
 
-This repo call on [GTSAM iSAM2](docs/method.md#gtsam-isam2). It is implemented with other two repos [RFS_Filters](https://github.com/BaiLiping/RFS_Filters/t) and [BP_Filter](https://github.com/BaiLiping/BP_Filters) made available by previous project instead of the original author. The previous open source code can be found under the github of Bai Liping.
+The default method is [GTSAM iSAM2](docs/method.md#gtsam-isam2).
+The particle methods use Bai Liping's [RFS_Filters](https://github.com/BaiLiping/RFS_Filters)
+and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations.
 
+**[Find the code for each SLAM method](radio_slam/README.md)** or follow a filter link below.
 
 | Filter | Package | How the map informs the receiver |
 | --- | --- | --- |
-| `isam2` (default) | GTSAM 4.3 | Match unlabelled paths with a discrete factor graph, then update the joint trajectory and 3D map with iSAM2. |
-| `pmbm` | RFS_Filters | Score each receiver particle using up to `max_hypotheses` joint assignment histories (12 in the demo). |
-| `gnn-pmb` | RFS_Filters | Keep one highest-weight joint history per receiver particle. |
-| `pmb` | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
-| `bp-ekf` | BP_Filter | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
-| `bp-pf` | BP_Filter | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
+| [`isam2`](radio_slam/isam2/smoother.py) (default) | GTSAM 4.3 | Match unlabelled paths with a discrete factor graph, then update the joint trajectory and 3D map with iSAM2. |
+| [`pmbm`](radio_slam/pmbm_slam/filter.py) | RFS_Filters | Score each receiver particle using up to `max_hypotheses` joint assignment histories (12 in the demo). |
+| [`gnn-pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Keep one highest-weight joint history per receiver particle. |
+| [`pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
+| [`bp-ekf`](radio_slam/bp_slam/filter.py) | BP_Filters | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
+| [`bp-pf`](radio_slam/bp_slam/filter.py) | BP_Filters | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
 
 ## Run iSAM2
 
@@ -43,7 +46,7 @@ The reporting threshold leaves the pose update unchanged.
 
 [Compare all 40 frames side by side](docs/frame-results.md#position-rmse-m)
 or download the [frame statistics](docs/frame-results.csv) and
-[default demo estimates](docs/demo-frames.csv). The [Python simulator](radio_slam/simulation.py)
+[default demo estimates](docs/demo-frames.csv). The [Python simulator](radio_slam/experiments/simulation.py)
 generates 30 laps. All six methods receive the same scans on each lap.
 **All estimate height** with 2 m initial uncertainty and 0.25 m/√s motion
 noise on each position axis. The plot compares online estimates at each
@@ -109,7 +112,7 @@ Use a new or empty output directory for each run. Replaying a demo in the same
 environment uses only the saved configuration and scans. Reference states and
 landmark IDs never enter the filter.
 
-To refresh BP_Filter in an existing environment, even if its version number
+To refresh BP_Filters in an existing environment, even if its version number
 has stayed the same, run
 
 ```bash

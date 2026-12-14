@@ -9,8 +9,9 @@ from rfs_filters.util.bernoulli import Alternatives
 from rfs_filters.util.gaussian import Gaussian
 
 from radio_slam import Landmark, Mode, RadioSLAM
-from radio_slam.association import extract, pmb_update, pmbm_update
-from radio_slam.simulation import demo_config
+from radio_slam.experiments.simulation import demo_config
+from radio_slam.pmbm_slam.association import pmb_update, pmbm_update
+from radio_slam.pmbm_slam.tracks import extract
 
 
 def track(label, existence=1.0, x=0.0, pv=0.4):

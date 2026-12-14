@@ -6,7 +6,7 @@ import gtsam as gt
 import numpy as np
 from rfs_filters.util.range_bearing import spherical
 
-from .geometry import linearize, move, residual, wrap
+from ..shared.geometry import linearize, move, residual, wrap
 
 
 def motion_model(state, controls):

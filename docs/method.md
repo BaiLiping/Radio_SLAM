@@ -1,14 +1,14 @@
 # How the radio filter works
 
-[Run a lap](../README.md) · [Validation](validation.md)
+[Run a lap](../README.md) · [Source guide](../radio_slam/README.md) · [Validation](validation.md)
 
 [RadioSLAM.step](../radio_slam/slam.py) processes one unlabelled scan at
 a time. Each path can be direct, a return from one existing landmark, a
 first detection or clutter. Reobserved landmarks can correct the receiver
 pose even when the direct path is missing.
 
-* **RFS maps** use a Rao–Blackwellized particle filter. Each receiver
-  particle has a conditional map and receives the likelihood of its own
+* **[PMBM, GNN-PMB and PMB](../radio_slam/pmbm_slam/filter.py)** use a
+  Rao–Blackwellized particle filter. Each receiver particle has a conditional map and receives the likelihood of its own
   association hypotheses.
 * **[Shared-map BP](#shared-map-bp)** represents the receiver and landmarks
   with separate beliefs. One association graph sends messages to the
@@ -28,14 +28,14 @@ reflected path has two angle pairs, a clock term and an unknown physical type.
 
 | Step | Calls into RFS_Filters | Radio-specific work |
 | --- | --- | --- |
-| [Prediction](../radio_slam/radio.py) | `Model(dimensions=3)`, `births`, `undetected` | Static xyz states, pose-dependent visibility, survival and a separate intensity for each type. |
-| [Observation](../radio_slam/geometry.py) | `spherical`, `wrap`, `linearized_update` | Physical path lengths, two angle pairs, analytic landmark derivatives, first-return fitting. |
-| [PMBM and GNN-PMB](../radio_slam/association.py) | `make_filter`, `PMBM.children`, `PMBM.prune` | Supply local alternatives and recover the scan normalizer across particles. |
-| [PMB](../radio_slam/association.py) | `PMB.belief_propagation`, `PMB.tomb` | Score the Bethe approximation and preserve type probabilities through moment matching. |
-| [Readout and scoring](../radio_slam/simulation.py) | `moment_match`, `calculate_gospa(dimensions=3)` | Aggregate by birth label and type, score the two landmark types separately. |
+| [Prediction](../radio_slam/pmbm_slam/poisson.py) | `Model(dimensions=3)`, `births`, `undetected` | Static xyz states, pose-dependent visibility, survival and a separate intensity for each type. |
+| [Geometry](../radio_slam/shared/geometry.py) and [likelihoods](../radio_slam/shared/likelihoods.py) | `spherical`, `wrap`, `linearized_update` | Physical path lengths, two angle pairs, analytic landmark derivatives, first-return fitting. |
+| [PMBM and GNN-PMB](../radio_slam/pmbm_slam/association.py) | `make_filter`, `PMBM.children`, `PMBM.prune` | Supply local alternatives and recover the scan normalizer across particles. |
+| [PMB](../radio_slam/pmbm_slam/association.py) | `PMB.belief_propagation`, `PMB.tomb` | Score the Bethe approximation and preserve type probabilities through moment matching. |
+| [Readout](../radio_slam/pmbm_slam/tracks.py) and [scoring](../radio_slam/experiments/simulation.py) | `moment_match`, `calculate_gospa(dimensions=3)` | Aggregate by birth label and type, score the two landmark types separately. |
 
-The [BP adapter](../radio_slam/bp.py) calls the point-target association
-solver in [BP_Filter](https://github.com/BaiLiping/BP_Filters).
+The [BP adapter](../radio_slam/bp_slam/filter.py) calls the point-target association
+solver in [BP_Filters](https://github.com/BaiLiping/BP_Filters).
 [Installation](../pyproject.toml) follows its `main` branch and pins RFS_Filters.
 
 The reference for the RFS formulation is Kim et al.,
@@ -135,7 +135,7 @@ Gaussians. The constant clutter Poisson exponential cancels across poses.
 
 ## Shared-map BP
 
-The [BP adapter](../radio_slam/bp.py) follows the message schedule in
+The [BP adapter](../radio_slam/bp_slam/filter.py) follows the message schedule in
 [Leitinger et al., equations 30–37](https://arxiv.org/pdf/1801.04463).
 The [BP_SLAM implementation](https://github.com/BaiLiping/BP_SLAM/blob/ea0b2dcffff715f8cba0c0cc3f8e203216b2ea5a/python_version/bp_slam.py#L390-L461)
 illustrates this separation of receiver and landmark beliefs for planar
@@ -168,7 +168,7 @@ and calls its [`associate` method](https://github.com/BaiLiping/BP_Filters/blob/
 once per scan. This entry point accepts the computed graph factors directly.
 The standalone trackers' `step` methods expect planar detections. The adapter
 handles radio geometry and the continuous 3D beliefs, and
-[BP_Filter](https://github.com/BaiLiping/BP_Filters/blob/main/bp_filters/util/association.py)
+[BP_Filters](https://github.com/BaiLiping/BP_Filters/blob/main/bp_filters/util/association.py)
 solves the one-to-one assignment problem. The learned planar features in
 `ne_bp` and the multiple-return object model in `ett` are outside this model.
 
@@ -216,7 +216,7 @@ for each graph.
 
 ## GTSAM iSAM2
 
-The [incremental estimator](../radio_slam/isam2.py) receives the same
+The [incremental estimator](../radio_slam/isam2/smoother.py) receives the same
 configuration and `Scan` records as the other methods. The only known
 transmitter position is the base station. No row indicates which path is
 direct or supplies a feature ID, a type, a map size or a reference pose.
@@ -232,7 +232,7 @@ and covariance `diag(process_std²) Δt`. The predicted mean initializes the
 new variable. Its uncertainty is already represented by the transition
 and earlier factors. A scan at the initial time reuses the first pose.
 
-The [radio factors](../radio_slam/isam2_factors.py) use the five-channel
+The [radio factors](../radio_slam/isam2/factors.py) use the five-channel
 model above. A direct observation constrains one receiver state. Each
 reflection connects the receiver to its VA or SP. For predicted path
 `h(x,l)` and observation `z`, the residual is `h(x,l) − z` with both
@@ -250,9 +250,9 @@ still propagates through that equation.
 
 ### Matching an unordered scan
 
-The [association code](../radio_slam/isam2_association.py) predicts each
-candidate source in measurement space. Let J be its joint Jacobian with
-respect to the receiver and point, and P their **joint** marginal covariance
+The [global nearest neighbour association code](../radio_slam/isam2/association.py)
+predicts each candidate source in measurement space. Let J be its joint
+Jacobian with respect to the receiver and point, and P their **joint** marginal covariance
 from iSAM2. The innovation covariance `S = J P Jᵀ + R` includes the
 receiver–landmark cross terms and that row's measurement covariance R.
 For the station only the receiver block is needed. The gate rejects
@@ -260,7 +260,7 @@ infeasible or invisible rays and squared Mahalanobis distances above
 `gate`.
 
 For path j, the unmatched weight aⱼ is the sum of clutter and new VA and
-SP intensities from [birth fitting](../radio_slam/radio.py). This
+SP intensities from [birth fitting](../radio_slam/shared/likelihoods.py). This
 backend uses `initial_mass` for the first scan and `birth_mass` afterward.
 A matching edge has log gain
 
@@ -312,7 +312,8 @@ the discrete assignment, with no iterative BP limit for iSAM2.
 
 ## Receiver proposals and resampling
 
-The following steps apply to the five particle methods. The generic
+The [proposal and resampling routines](../radio_slam/shared/particles.py)
+apply to the five particle methods. The generic
 `Config` samples the prior and motion transition directly.
 The demo uses 64 initial candidates per particle and 32 process candidates
 per ancestor. RFS modes use a direct-path guide on the first scan.

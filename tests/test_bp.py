@@ -9,9 +9,9 @@ from rfs_filters.util.gaussian import Gaussian
 from scipy.stats import multivariate_normal
 
 from radio_slam import BP_FILTERS, Config, Landmark, Mode, RadioSLAM, Scan
-from radio_slam.bp import _gaussian_evidence, _particle_evidence
-from radio_slam.geometry import linearize, measurement, residual
-from radio_slam.simulation import demo_config, simulate
+from radio_slam.bp_slam.evidence import gaussian_evidence, particle_evidence
+from radio_slam.experiments.simulation import demo_config, simulate
+from radio_slam.shared.geometry import linearize, measurement, residual
 
 
 @pytest.mark.parametrize(("name", "tracker"), [("bp-ekf", BPEKF), ("bp-pf", BPPF)])
@@ -24,7 +24,10 @@ def test_one_published_graph_per_scan_and_one_shared_map(name, tracker):
         motion_candidates=3,
         resample_ratio=1.0,
     )
-    with patch("radio_slam.slam.backend", side_effect=AssertionError("RFS backend called")):
+    with patch(
+        "radio_slam.pmbm_slam.filter.make_filter",
+        side_effect=AssertionError("RFS backend called"),
+    ):
         slam = RadioSLAM(c, seed=8)
     assert isinstance(slam.engine, tracker)
     assert not slam.maps and not slam.poisson
@@ -180,7 +183,7 @@ def test_particle_map_marginalizes_both_directions_with_correlated_noise_and_vis
     scan = Scan(1, 0, z, covariance=[noise, noise / 2])
     clutter = np.array([[1.0, 2.0], [1.5, 2.2], [0.4, 0.6]])
     mode = Mode("SP", 1.0, Gaussian(points.mean(axis=0), np.cov(points.T, ddof=0)))
-    ev = _particle_evidence(
+    ev = particle_evidence(
         c, mode, points, poses, prior, scan, scan.covariance, clutter, np.random.default_rng(42)
     )
     message = np.array([0.1, 0.6])
@@ -300,7 +303,7 @@ def test_gaussian_landmark_matches_mixture_of_missed_and_conditional_posteriors(
     scan = Scan(4, 0.3, obs, covariance=[base, base * 1.5])
     clutter = np.array([[1.0, 2.0], [3.0, 1.0]])
     message = np.array([0.002, 0.0005])
-    ev = _gaussian_evidence(c, mode, poses, prior, scan, scan.covariance, clutter)
+    ev = gaussian_evidence(c, mode, poses, prior, scan, scan.covariance, clutter)
     mass, posterior, samples = ev.condition(message)
     assert samples is None
     # Compute individual Kalman posteriors and integrate raw second moments.

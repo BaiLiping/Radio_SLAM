@@ -23,12 +23,12 @@ def run(args):
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(f"Choose an empty output directory ({output} already contains data)")
     if args.command == "compare":
-        from .comparison import compare
+        from .experiments.comparison import compare
 
         compare(output, trials=args.trials, first_seed=args.first_seed, jobs=args.jobs)
         return
     if args.plot:
-        from .plot import plot_results
+        from .experiments.plot import plot_results
 
     overrides = {
         key: getattr(args, key)
@@ -43,7 +43,7 @@ def run(args):
     if args.filter is not None:
         overrides["filter_name"] = args.filter
     if args.command == "demo":
-        from .simulation import demo_config, score, simulate
+        from .experiments.simulation import demo_config, score, simulate
 
         config = demo_config(
             particles=args.particles,

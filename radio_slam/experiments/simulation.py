@@ -5,8 +5,8 @@ from dataclasses import dataclass
 import numpy as np
 from rfs_filters.util.gospa import calculate_gospa
 
-from .geometry import measurement, move, wrap
-from .model import Config, Estimate, Scan
+from ..model import Config, Estimate, Scan
+from ..shared.geometry import measurement, move, wrap
 
 
 @dataclass(frozen=True)

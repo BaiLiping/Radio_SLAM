@@ -7,12 +7,12 @@ import numpy as np
 import pytest
 
 from radio_slam import Config, PathMatch, RadioSLAM, Scan
-from radio_slam.geometry import measurement, move, residual, wrap
-from radio_slam.simulation import demo_config, simulate
+from radio_slam.experiments.simulation import demo_config, simulate
+from radio_slam.shared.geometry import measurement, move, residual, wrap
 
 gt = pytest.importorskip("gtsam")
-from radio_slam.isam2_association import Match, associate  # noqa: E402
-from radio_slam.isam2_factors import motion_model, radio_model  # noqa: E402
+from radio_slam.isam2.association import Match, associate  # noqa: E402
+from radio_slam.isam2.factors import motion_model, radio_model  # noqa: E402
 
 
 @pytest.mark.parametrize(

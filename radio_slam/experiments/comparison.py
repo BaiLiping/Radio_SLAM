@@ -6,10 +6,10 @@ from importlib.util import find_spec
 
 import numpy as np
 
-from .io import write_csv
-from .model import available_filters
+from ..io import write_csv
+from ..model import available_filters
+from ..slam import RadioSLAM
 from .simulation import demo_config, score, simulate
-from .slam import RadioSLAM
 
 FILTERS = available_filters()
 NAMES = {

@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 
 from radio_slam import RadioSLAM, available_filters
-from radio_slam.geometry import move, wrap
+from radio_slam.experiments.simulation import demo_config, score, simulate
 from radio_slam.io import write_csv
-from radio_slam.simulation import demo_config, score, simulate
+from radio_slam.shared.geometry import move, wrap
 
 CASES = ("motion", "direct", "pmbm-prior", *available_filters())
 

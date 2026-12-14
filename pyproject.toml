@@ -29,8 +29,9 @@ isam2 = ["gtsam==4.3.0"]
 [project.scripts]
 radio-slam = "radio_slam.__main__:main"
 
-[tool.setuptools]
-packages = ["radio_slam"]
+[tool.setuptools.packages.find]
+include = ["radio_slam", "radio_slam.*"]
+namespaces = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

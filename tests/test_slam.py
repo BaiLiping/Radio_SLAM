@@ -8,9 +8,9 @@ from scipy.special import softmax
 from scipy.stats import multivariate_normal
 
 from radio_slam import BP_FILTERS, PARTICLE_FILTERS, Config, RadioSLAM, Scan, available_filters
-from radio_slam.geometry import measurement, move, residual, wrap
-from radio_slam.simulation import demo_config, score, simulate
-from radio_slam.slam import guided_proposal, pose_moments, systematic
+from radio_slam.experiments.simulation import demo_config, score, simulate
+from radio_slam.shared.geometry import measurement, move, residual, wrap
+from radio_slam.shared.particles import guided_proposal, pose_moments, systematic
 
 
 @pytest.mark.parametrize("name", PARTICLE_FILTERS)
@@ -266,7 +266,7 @@ def test_vertical_motion_and_offset_base_station_are_observable(name):
 
 @pytest.mark.parametrize("name", PARTICLE_FILTERS)
 def test_motion_proposal_samples_each_ancestor_and_corrects_weights(name):
-    from radio_slam.radio import map_guide
+    from radio_slam.shared.particles import map_guide
 
     cfg = demo_config(
         filter_name=name,

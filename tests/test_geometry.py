@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from radio_slam.geometry import inverse, linearize, measurement, move, residual, wrap
+from radio_slam.shared.geometry import inverse, linearize, measurement, move, residual, wrap
 
 BS = np.array([4.0, -6.0, 25.0])
 UE = np.array([39.0, 22.0, 4.0, 0.6, -7.0])

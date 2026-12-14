@@ -1,62 +1,14 @@
-"""Online SLAM from unlabelled radio scans, controls and a receiver prior."""
+"""Select a SLAM method and manage the receiver particles shared by BP and PMBM."""
 
 import numpy as np
 from scipy.special import logsumexp, softmax
 
-from .association import backend, extract, initial_map, pmb_update, pmbm_update
-from .bp import BPMap
-from .geometry import linearize, move, residual, wrap
+from .bp_slam import BPMap
 from .model import BP_FILTERS, Config, Estimate, Scan, available_filters
-from .particles import systematic
-from .radio import alternatives, first_detections, map_guide, poisson_step, spatial_models
-
-
-def pose_moments(poses, weights):
-    """Posterior mean and full covariance with circular yaw residuals."""
-    mean = weights @ poses
-    yaw = poses[:, 3]
-    mean[3] = np.arctan2(weights @ np.sin(yaw), weights @ np.cos(yaw))
-    delta = poses - mean
-    delta[:, 3] = wrap(delta[:, 3])
-    return mean, delta.T @ (weights[:, None] * delta)
-
-
-def _initial_selection(guide, rng, count):
-    """Mix the first-scan guide with the prior to retain support for missed paths."""
-    q = 0.9 * guide / guide.sum() + 0.1 / len(guide)
-    indices = systematic(q, rng, count)
-    return indices, -np.log(len(guide) * q[indices])
-
-
-def guided_proposal(poses, scan, config, noise, rng, initial, tracks_by_pose=None):
-    """Select an importance-corrected subset of predictive samples.
-
-    Every path can be direct or clutter. Mix the guide with the uniform
-    prior to retain support when the direct path is missing or ambiguous.
-    The full map likelihood still scores every selected candidate.
-    """
-    expected, _, valid = linearize("BS", None, poses, config.base_station)
-    delta = residual(scan.measurements, expected[:, None])
-    distance = np.einsum("...i,...ij,...j->...", delta, np.linalg.inv(noise), delta)
-    normalizer = 5 * np.log(2 * np.pi) + np.linalg.slogdet(noise)[1]
-    direct = np.where(
-        valid[:, None] & (distance <= config.gate), np.exp(-0.5 * (normalizer + distance)), 0.0
-    )
-    pd = config.los_probability
-    guide = (1 - pd) + pd * direct.sum(axis=1) / config.clutter_density
-    if initial:
-        indices, correction = _initial_selection(guide, rng, config.particles)
-        return poses[indices], correction
-
-    # Pick one process draw per ancestor to preserve its prior weight and map.
-    guide = guide.reshape(config.particles, -1)
-    count = guide.shape[1]
-    log_guide = np.log(guide) + map_guide(config, poses, tracks_by_pose, scan, noise)
-    q = 0.9 * softmax(log_guide, axis=1) + 0.1 / count
-    u = rng.random((config.particles, 1))
-    column = (np.cumsum(q[:, :-1], axis=1) < u).sum(axis=1)
-    rows = np.arange(config.particles)
-    return poses[rows * count + column], -np.log(count * q[rows, column])
+from .pmbm_slam import ConditionalMapFilter
+from .pmbm_slam.tracks import extract
+from .shared.geometry import move, wrap
+from .shared.particles import guided_proposal, initial_selection, pose_moments, systematic
 
 
 class RadioSLAM:
@@ -98,10 +50,10 @@ class RadioSLAM:
             self.maps = ()
             self.poisson = ()
         else:
-            self.models = spatial_models(config)
-            self.engine = backend(config, self.models["VA"])
-            self.maps = tuple(initial_map(config.base_station) for _ in range(config.particles))
-            self.poisson = tuple({} for _ in self.maps)
+            self.map_filter = ConditionalMapFilter(config)
+            self.models = self.map_filter.models
+            self.engine = self.map_filter.engine
+            self.maps, self.poisson = self.map_filter.initial_maps()
 
     @property
     def weights(self):
@@ -113,38 +65,6 @@ class RadioSLAM:
         if self.bp_map is not None:
             return (self.bp_map.tracks,) * self.config.particles
         return tuple(history[0].tracks for history in self.maps)
-
-    def _rfs_update(self, poses, scan, noise, initial):
-        config = self.config
-        poisson, missed, detected_mass = poisson_step(
-            config, self.models, self.poisson, initial, poses, self.engine.params
-        )
-        new_weights, newborn = first_detections(config, poisson, poses, scan, noise)
-        unique = [dict.fromkeys(t for h in parents for t in h.tracks) for parents in self.maps]
-        choices = alternatives(config, poses, unique, scan, noise)
-        # The clutter Poisson exponential is common to all poses. The
-        # detected Poisson mass can depend on each particle's field of view.
-        posterior = []
-        scores = np.empty(len(poses))
-        converged = True
-        for i, parents in enumerate(self.maps):
-            if config.filter_name == "pmb":
-                hypotheses, score = pmb_update(
-                    self.engine,
-                    parents[0],
-                    choices[i],
-                    new_weights[i],
-                    newborn[i],
-                    config.existence_threshold,
-                )
-                converged &= self.engine.converged
-            else:
-                hypotheses, score = pmbm_update(
-                    self.engine, parents, choices[i], new_weights[i], newborn[i]
-                )
-            posterior.append(hypotheses)
-            scores[i] = score - detected_mass[i]
-        return posterior, missed, scores, converged
 
     def step(self, scan: Scan) -> Estimate:
         """Assimilate one complete scan, including an explicit empty scan."""
@@ -199,14 +119,16 @@ class RadioSLAM:
                 poses, prior, scan, noise, initial, dt
             )
             if full_prior:
-                indices, correction = _initial_selection(
+                indices, correction = initial_selection(
                     np.exp(scores - scores.max()), self.rng, config.particles
                 )
                 poses, scores = poses[indices], scores[indices]
             converged = bp_association.converged
             counts = np.zeros(config.particles, dtype=int)
         else:
-            posterior, missed, scores, converged = self._rfs_update(poses, scan, noise, initial)
+            posterior, missed, scores, converged = self.map_filter.update(
+                self.maps, self.poisson, poses, scan, noise, initial
+            )
             counts = np.array([len(m) for m in posterior])
 
         log_weights = self.log_weights + correction + scores

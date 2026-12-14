@@ -10,8 +10,8 @@ import pytest
 
 from radio_slam import BP_FILTERS, FILTERS, PARTICLE_FILTERS, RadioSLAM, Scan, available_filters
 from radio_slam.__main__ import main
+from radio_slam.experiments.simulation import demo_config, simulate
 from radio_slam.io import read_config, read_scans, scan_record, write_json, write_jsonl
-from radio_slam.simulation import demo_config, simulate
 
 
 def test_default_config_and_lap_example_use_isam2(tmp_path):
@@ -49,7 +49,7 @@ def test_demo_replays_from_config_and_scans_only(tmp_path, name, monkeypatch):
         for r in records
     )
     for fn in ("simulate", "score", "demo_config"):
-        monkeypatch.setattr("radio_slam.simulation." + fn, None)
+        monkeypatch.setattr("radio_slam.experiments.simulation." + fn, None)
     main(
         [
             "replay",

@@ -3,8 +3,14 @@
 import numpy as np
 import pytest
 
-from radio_slam.comparison import ERRORS, FILTERS, comparison_table, run_lap, summarize
-from radio_slam.simulation import demo_config
+from radio_slam.experiments.comparison import (
+    ERRORS,
+    FILTERS,
+    comparison_table,
+    run_lap,
+    summarize,
+)
+from radio_slam.experiments.simulation import demo_config
 
 
 @pytest.fixture(scope="module")
@@ -74,8 +80,8 @@ def test_compare_command_writes_separate_demo_and_paired_results(tmp_path, monke
     import csv
     from concurrent.futures import ThreadPoolExecutor
 
-    from radio_slam import comparison
     from radio_slam.__main__ import main
+    from radio_slam.experiments import comparison
 
     pytest.importorskip("matplotlib")
     # Keep the CLI test short while evaluating every installed backend.

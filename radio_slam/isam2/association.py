@@ -1,4 +1,4 @@
-"""One-to-one MAP data association on a gated GTSAM discrete factor graph."""
+"""Gated global nearest neighbour (GNN) data association for iSAM2 SLAM."""
 
 from dataclasses import dataclass
 from itertools import combinations
@@ -6,8 +6,8 @@ from itertools import combinations
 import gtsam as gt
 import numpy as np
 
-from .geometry import residual
-from .isam2_factors import radio_model
+from ..shared.geometry import residual
+from .factors import radio_model
 
 
 @dataclass(frozen=True)
@@ -65,6 +65,9 @@ def associate(edges):
         key, other = (i, j) if by_source else (j, i)
         options.setdefault(key, {})[other] = match
 
+    # Likelihood-based GNN selects one MAP assignment per scan. After Mahalanobis
+    # gating, maximize the sum of log gains subject to one-to-one matching.
+    # iSAM2 treats the selected matches as fixed when updating poses and landmarks.
     graph = gt.DiscreteFactorGraph()
     domains = []
     # Apply one common exponent so products of many small weights remain
