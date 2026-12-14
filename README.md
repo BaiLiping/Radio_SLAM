@@ -1,9 +1,11 @@
 # Radio SLAM
 
 Estimate a moving receiver's 3D position, heading and clock bias while building a
-3D map of virtual anchors and scattering points. Each scan is an **unordered set
-of radio paths**. The inputs are a known base station, an uncertain initial pose,
-motion controls and radio observations.
+3D map of virtual anchors and scattering points. Each scan is an unordered set
+of radio paths. The inputs are a known base station pose, an uncertain initial pose,
+motion controls(can be made unknown in the future) and radio observations.
+
+This repo call on GTSAM, other two repos made available by previous project. They can be found under the github of Bai Liping.
 
 **Landmark identities and path types are unknown.** By default,
 [GTSAM iSAM2](docs/method.md#gtsam-isam2) estimates receiver states and landmarks
