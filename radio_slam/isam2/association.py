@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from itertools import combinations
 
-import gtsam as gt
 import numpy as np
+from gtsam import DiscreteFactorGraph
 
 from ..shared.geometry import residual
 from .factors import radio_model
@@ -68,7 +68,7 @@ def associate(edges):
     # Likelihood-based GNN selects one MAP assignment per scan. After Mahalanobis
     # gating, maximize the sum of log gains subject to one-to-one matching.
     # iSAM2 treats the selected matches as fixed when updating poses and landmarks.
-    graph = gt.DiscreteFactorGraph()
+    graph = DiscreteFactorGraph()
     domains = []
     # Apply one common exponent so products of many small weights remain
     # representable. It leaves the maximizing assignment unchanged.

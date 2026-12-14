@@ -2,8 +2,10 @@
 
 from dataclasses import dataclass
 
-import gtsam as gt
 import numpy as np
+from gtsam import CustomFactor, NonlinearFactorGraph, PriorFactorVector, Values, symbol
+from gtsam.noiseModel import Diagonal as DiagonalNoise
+from gtsam.noiseModel import Gaussian as GaussianNoise
 from rfs_filters.util.range_bearing import spherical
 
 from ..shared.geometry import linearize, move, residual, wrap
@@ -121,16 +123,14 @@ def projected_covariance(engine, *jacobians):
 
 
 def initial_receiver(engine, config):
-    key = gt.symbol("x", 0)
+    key = symbol("x", 0)
     mean, std = np.array(config.initial_mean), np.asarray(config.initial_std)
     free = std > 0
     if free.any():
-        values = gt.Values()
+        values = Values()
         values.insert(key, mean[free])
-        graph = gt.NonlinearFactorGraph()
-        graph.add(
-            gt.PriorFactorVector(key, mean[free], gt.noiseModel.Diagonal.Sigmas(std[free]))
-        )
+        graph = NonlinearFactorGraph()
+        graph.add(PriorFactorVector(key, mean[free], DiagonalNoise.Sigmas(std[free])))
         engine.update(graph, values)
     return Receiver.initial(key, mean, free)
 
@@ -139,7 +139,7 @@ def predict(engine, previous, index, controls, process_std):
     """Add only the transition. The propagated estimate is an initial guess."""
     std = np.asarray(process_std) * np.sqrt(controls[0])
     free = std > 0
-    key = gt.symbol("x", index)
+    key = symbol("x", index)
     current = previous.advance(key, free, controls)
     if not free.any():
         return current
@@ -158,11 +158,11 @@ def predict(engine, previous, index, controls, process_std):
         return delta
 
     guess, _ = previous.evaluate(engine.calculateEstimateVector)
-    values = gt.Values()
+    values = Values()
     values.insert(key, move(guess, *controls)[free])
-    graph = gt.NonlinearFactorGraph()
-    noise = gt.noiseModel.Diagonal.Sigmas(std[free])
-    graph.add(gt.CustomFactor(noise, [*previous.blocks, key], error))
+    graph = NonlinearFactorGraph()
+    noise = DiagonalNoise.Sigmas(std[free])
+    graph.add(CustomFactor(noise, [*previous.blocks, key], error))
     engine.update(graph, values)
     return current
 
@@ -192,4 +192,4 @@ def radio_factor(pose, kind, landmark_key, observation, covariance, station):
                 jac[len(blocks)] = landmark
         return residual(expected, observation)
 
-    return gt.CustomFactor(gt.noiseModel.Gaussian.Covariance(covariance), keys, error)
+    return CustomFactor(GaussianNoise.Covariance(covariance), keys, error)

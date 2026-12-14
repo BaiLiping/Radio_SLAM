@@ -10,7 +10,9 @@ from radio_slam import Config, PathMatch, RadioSLAM, Scan
 from radio_slam.experiments.simulation import demo_config, simulate
 from radio_slam.shared.geometry import measurement, move, residual, wrap
 
-gt = pytest.importorskip("gtsam")
+pytest.importorskip("gtsam")
+from gtsam import ISAM2, symbol  # noqa: E402
+
 from radio_slam.isam2.association import Match, associate  # noqa: E402
 from radio_slam.isam2.factors import motion_model, radio_model  # noqa: E402
 
@@ -74,7 +76,7 @@ def test_discrete_map_matches_enumeration_with_misses_and_competing_types():
 def test_uncertainty_propagation_empty_scans_time_gaps_and_heading_wrap(process):
     cfg = demo_config(filter_name="isam2", initial_time=2.0, process_std=process)
     solver = RadioSLAM(cfg)
-    assert isinstance(solver.engine, gt.ISAM2)
+    assert isinstance(solver.engine, ISAM2)
     state = np.array(cfg.initial_mean)
     cov = np.diag(np.square(cfg.initial_std))
     first = solver.step(Scan(100, 2, [], speed=55))
@@ -143,7 +145,7 @@ def test_no_direct_path_revisit_uses_two_raw_returns_and_updates_prior_pose():
     assert not b.landmarks and abs(b.mean[0] - 5) < 0.5
     # One prior, one motion, one spatial prior and the two original hits.
     assert slam.engine.getFactorsUnsafe().size() == 5
-    saved = slam.engine.calculateEstimateVector(gt.symbol("x", 0))
+    saved = slam.engine.calculateEstimateVector(symbol("x", 0))
     assert np.linalg.norm(saved - a.mean) > 1e-4
     np.testing.assert_allclose(a.mean, cfg.initial_mean)
     c = slam.step(Scan(125, 2, [second]))

@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass
 
-import gtsam as gt
 import numpy as np
+from gtsam import ISAM2, ISAM2Params, NonlinearFactorGraph, PriorFactorVector, Values, symbol
+from gtsam.noiseModel import Gaussian as GaussianNoise
 from rfs_filters.util.gaussian import Gaussian
 
 from ..model import Config, Estimate, Landmark, Mode, PathMatch, Scan
@@ -53,12 +54,12 @@ class ISAM2SLAM:
     """One continuous Bayes tree, one discrete assignment per nonempty scan."""
 
     def __init__(self, config: Config):
-        if not hasattr(gt.ISAM2, "jointMarginalCovariance"):
+        if not hasattr(ISAM2, "jointMarginalCovariance"):
             raise ValueError('Install GTSAM 4.3 with pip install -e ".[isam2]"')
-        params = gt.ISAM2Params()
+        params = ISAM2Params()
         params.relinearizeSkip = 1
         params.setRelinearizeThreshold(0.01)
-        self.engine = gt.ISAM2(params)
+        self.engine = ISAM2(params)
         self.config = config
         self.station = np.asarray(config.base_station)
         self.pose = initial_receiver(self.engine, config)
@@ -110,7 +111,7 @@ class ISAM2SLAM:
                 yield from gated_matches(*args, key, mode.kind, mean, point, pair, mode.weight)
 
     def _insert(self, scan, noise, matches, paths):
-        graph, values = gt.NonlinearFactorGraph(), gt.Values()
+        graph, values = NonlinearFactorGraph(), Values()
         for j, edge in matches.items():
             kind, key = edge.kind, edge.source
             if key == 0:
@@ -124,8 +125,8 @@ class ISAM2SLAM:
                 delta = pose - first.mean
                 delta[3] = wrap(delta[3])
                 values.insert(key, mode.point + mode.derivative @ delta)
-                prior = gt.noiseModel.Gaussian.Covariance(self.priors[kind].covariance)
-                graph.add(gt.PriorFactorVector(key, self.station, prior))
+                prior = GaussianNoise.Covariance(self.priors[kind].covariance)
+                graph.add(PriorFactorVector(key, self.station, prior))
                 # The inverse fit only initializes the point. Insert each raw
                 # observation once, including the saved first detection.
                 graph.add(
@@ -169,7 +170,7 @@ class ISAM2SLAM:
                 continue
             self.next_key += 1
             label = (scan.frame_id, j)
-            self.pending[gt.symbol("l", self.next_key)] = FirstHit(
+            self.pending[symbol("l", self.next_key)] = FirstHit(
                 label,
                 self.index,
                 self.pose,
