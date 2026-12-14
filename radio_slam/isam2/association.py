@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from itertools import combinations
 
 import numpy as np
+from bayesian_filter.association import gaussian_logpdf
 from gtsam import DiscreteFactorGraph
 
 from ..shared.geometry import residual
@@ -35,12 +36,10 @@ def gated_matches(config, scan, noise, unused, source, kind, ue, point, joint, w
     jac = receiver if kind == "BS" else np.hstack((receiver, landmark))
     innovation = noise + jac @ joint @ jac.T
     delta = residual(scan.measurements, expected)
-    whitened = np.linalg.solve(np.linalg.cholesky(innovation), delta[..., None])[..., 0]
-    distance = np.sum(whitened**2, axis=-1)
-    log_pdf = -0.5 * (distance + np.linalg.slogdet(innovation)[1] + 5 * np.log(2 * np.pi))
+    log_pdf = gaussian_logpdf(delta, innovation, gate=config.gate)
     gain = log_pdf + np.log(pd) + np.log(weight) - np.log1p(-pd) - np.log(unused)
     # A nonpositive gain cannot improve a matching. Missing is always allowed.
-    for j in np.flatnonzero((distance <= config.gate) & (gain > 0)):
+    for j in np.flatnonzero(gain > 0):
         yield Match(source, int(j), kind, float(gain[j]))
 
 

@@ -3,8 +3,8 @@
 from collections import defaultdict
 
 import numpy as np
+from bayesian_filter.distributions import Gaussian, moment_match
 from rfs_filters.util.bernoulli import Alternatives
-from rfs_filters.util.gaussian import Gaussian, moment_match
 
 from ..model import Config, Landmark, Mode, Scan
 from ..shared.likelihoods import gaussian_hits

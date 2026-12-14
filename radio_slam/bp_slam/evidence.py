@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
-from rfs_filters.util.gaussian import Gaussian
+from bayesian_filter.distributions import Gaussian, moments
 
 from ..shared.geometry import linearize, residual
 from ..shared.likelihoods import gaussian_hits
@@ -18,16 +18,6 @@ class _Evidence:
     miss: np.ndarray  # receiver particles
     hit: np.ndarray  # receiver particles by observations, in clutter units
     condition: Callable[[np.ndarray], tuple[float, Gaussian, np.ndarray | None]]
-
-
-def moments(prob, means, covariances=None):
-    """Match both the spread of component means and their internal uncertainty."""
-    mean = prob @ means
-    delta = means - mean
-    cov = (delta.T * prob) @ delta
-    if covariances is not None:
-        cov += np.einsum("i,ijk->jk", prob, covariances)
-    return Gaussian(mean, (cov + cov.T) / 2)
 
 
 def gaussian_evidence(config, mode, poses, prior, scan, noise, clutter):

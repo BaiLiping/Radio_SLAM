@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from rfs_filters.util.gospa import calculate_gospa
+from bayesian_filter.metrics import calculate_gospa
 
 from ..model import Config, Estimate, Scan
 from ..shared.geometry import measurement, move, wrap

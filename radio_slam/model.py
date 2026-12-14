@@ -3,10 +3,13 @@
 from dataclasses import dataclass
 from importlib.util import find_spec
 from numbers import Integral, Real
+from typing import TYPE_CHECKING
 
 import numpy as np
-from bp_filters.util.association import Association
-from rfs_filters.util.gaussian import Gaussian
+from bayesian_filter.distributions import Gaussian
+
+if TYPE_CHECKING:
+    from bp_filters.util.association import Association
 
 RFS_FILTERS = ("pmbm", "gnn-pmb", "pmb")
 BP_FILTERS = ("bp-ekf", "bp-pf")
@@ -233,5 +236,5 @@ class Estimate:
     converged: bool = True
     # One row per predicted landmark. None in row zero denotes the known station.
     bp_labels: tuple[tuple[int, int] | None, ...] = ()
-    bp_association: Association | None = None
+    bp_association: "Association | None" = None
     isam2_association: tuple[PathMatch, ...] | None = None

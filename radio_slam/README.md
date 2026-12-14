@@ -28,6 +28,10 @@ these implementations.
 
 ## Shared code and experiments
 
+[Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0/bayesian_filter)
+provides the common Gaussian states, range and angle geometry, likelihoods,
+resampling and metrics. The radio-specific models stay in this package.
+
 - [`shared/geometry.py`](shared/geometry.py) computes motion and path geometry.
   [`shared/likelihoods.py`](shared/likelihoods.py) fits new landmarks and
   scores radio observations. [`shared/particles.py`](shared/particles.py)

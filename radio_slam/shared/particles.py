@@ -3,19 +3,11 @@
 from collections import defaultdict
 
 import numpy as np
-from rfs_filters.util.gaussian import linearized_update
+from bayesian_filter.distributions import systematic
+from bayesian_filter.filters import linearized_update
 from scipy.special import softmax
 
 from .geometry import linearize, residual, wrap
-
-
-def systematic(weights, rng, count=None):
-    """Pick ancestor indices in the untouched posterior population."""
-    cdf = np.cumsum(weights)
-    cdf[-1] = 1.0
-    count = len(weights) if count is None else count
-    positions = (rng.random() + np.arange(count)) / count
-    return np.searchsorted(cdf, positions, side="right")
 
 
 def pose_moments(poses, weights):

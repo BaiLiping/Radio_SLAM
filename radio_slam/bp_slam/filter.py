@@ -7,8 +7,8 @@ without counting the evidence used to form the association graph twice.
 """
 
 import numpy as np
+from bayesian_filter.distributions import Gaussian
 from bp_filters import BPParameters, make_filter
-from rfs_filters.util.gaussian import Gaussian
 
 from ..model import Config, Landmark, Mode, Scan
 from ..shared.likelihoods import KINDS, birth_fits, scatterer_visibility, station

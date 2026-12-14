@@ -20,13 +20,14 @@ pose even when the direct path is missing.
 
 ## Which package does what
 
-The installed [RFS_Filters revision](https://github.com/BaiLiping/RFS_Filters/tree/d3385123b78e9f7b09f10db572a28b0ef04fa35b)
-supplies common geometry, Gaussian operations and scoring. In the RFS
-modes each conditional map holds its own posterior histories.
-The radio adapter calls these backend methods directly because a five-channel
-reflected path has two angle pairs, a clock term and an unknown physical type.
+[Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0/bayesian_filter)
+provides the Gaussian state, geometry, gating, Kalman updates, particle
+resampling and GOSPA. GTSAM supplies the iSAM2 solver and factor noise models.
+Only the PMBM family uses [RFS_Filters](https://github.com/BaiLiping/RFS_Filters)
+for its conditional map histories. The radio adapters handle reflection types,
+two angle pairs and the receiver clock bias.
 
-| Step | Calls into RFS_Filters | Radio-specific work |
+| Step | Library operations | Radio-specific work |
 | --- | --- | --- |
 | [Prediction](../radio_slam/pmbm_slam/poisson.py) | `Model(dimensions=3)`, `births`, `undetected` | Static xyz states, pose-dependent visibility, survival and a separate intensity for each type. |
 | [Geometry](../radio_slam/shared/geometry.py) and [likelihoods](../radio_slam/shared/likelihoods.py) | `spherical`, `wrap`, `linearized_update` | Physical path lengths, two angle pairs, analytic landmark derivatives, first-return fitting. |
@@ -36,7 +37,9 @@ reflected path has two angle pairs, a clock term and an unknown physical type.
 
 The [BP adapter](../radio_slam/bp_slam/filter.py) calls the point-target association
 solver in [BP_Filters](https://github.com/BaiLiping/BP_Filters).
-[Installation](../pyproject.toml) follows its `main` branch and pins RFS_Filters.
+Both BP and PMB use the shared [sum-product solver](https://github.com/BaiLiping/Bayesian_Filter/blob/v0.1.0/bayesian_filter/association/sum_product.py).
+BP scales each observation column by its clutter intensity and PMB uses
+absolute weights. [Installation](../pyproject.toml) pins all three libraries.
 
 The reference for the RFS formulation is Kim et al.,
 [PMBM-Based SLAM Filters in 5G mmWave Vehicular Networks](https://research.chalmers.se/publication/531946/file/531946_Fulltext.pdf),

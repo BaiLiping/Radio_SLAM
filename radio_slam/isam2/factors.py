@@ -3,10 +3,10 @@
 from dataclasses import dataclass
 
 import numpy as np
+from bayesian_filter.measurement import spherical
 from gtsam import CustomFactor, NonlinearFactorGraph, PriorFactorVector, Values, symbol
 from gtsam.noiseModel import Diagonal as DiagonalNoise
 from gtsam.noiseModel import Gaussian as GaussianNoise
-from rfs_filters.util.range_bearing import spherical
 
 from ..shared.geometry import linearize, move, residual, wrap
 

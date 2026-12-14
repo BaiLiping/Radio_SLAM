@@ -1,7 +1,7 @@
 """Radio geometry in metres and radians, with a world-aligned base station."""
 
 import numpy as np
-from rfs_filters.util.range_bearing import spherical, wrap
+from bayesian_filter.measurement import spherical, wrap
 
 
 def residual(observed, expected):

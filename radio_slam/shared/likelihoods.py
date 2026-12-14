@@ -1,7 +1,8 @@
 """Radio path likelihoods for the known station and 3D landmarks."""
 
 import numpy as np
-from rfs_filters.util.gaussian import Gaussian, linearized_update
+from bayesian_filter.distributions import Gaussian
+from bayesian_filter.filters import linearized_update
 from scipy.special import chndtr, ndtr
 
 from ..model import Landmark, Mode

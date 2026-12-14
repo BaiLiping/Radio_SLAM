@@ -1,5 +1,7 @@
 """Independent checks for the optional GTSAM smoother and unknown association."""
 
+import subprocess
+import sys
 from dataclasses import replace
 from itertools import product
 
@@ -212,3 +214,24 @@ def test_singletons_expire_after_three_scans_including_empty_records():
     e = slam.step(Scan(45, 4, [z]))
     assert e.isam2_association == (PathMatch("new", (45, 0), 1),)
     assert not e.landmarks
+
+
+def test_isam2_requires_no_particle_tracker_at_runtime():
+    """Import and run a complete scan with both particle packages unavailable."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+sys.modules["bp_filters"] = sys.modules["rfs_filters"] = None
+from radio_slam import RadioSLAM
+from radio_slam.experiments.simulation import demo_config, simulate
+
+cfg = demo_config(filter_name="isam2")
+scan = simulate(cfg, frames=1)[0][0]
+assert RadioSLAM(cfg).step(scan).isam2_association is not None
+""",
+        ],
+        check=True,
+    )

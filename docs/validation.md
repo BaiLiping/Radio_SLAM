@@ -129,7 +129,7 @@ source frame IDs across all six methods.
 The recorded trials used Python 3.12.3, NumPy 2.5.5, SciPy 1.18.1,
 [GTSAM 4.3.0](https://github.com/borglab/gtsam/tree/4.3.0) and the
 [filter revisions recorded with the original benchmark](https://github.com/BaiLiping/Radio_SLAM/blob/cfc56acb1a7c028e1b043d4d8714eeac6098996e/pyproject.toml#L14-L15).
-New installations follow BP_Filter's `main` branch.
+New installations use the [pinned shared and tracker libraries](../pyproject.toml).
 Floating-point libraries and random-number generators can affect assignment
 ties, particle ancestry and later estimates. Run from the repository root
 after [installation with GTSAM](../README.md#run-isam2).

@@ -3,10 +3,7 @@
 import numpy as np
 from scipy.special import logsumexp, softmax
 
-from .bp_slam import BPMap
 from .model import BP_FILTERS, Config, Estimate, Scan, available_filters
-from .pmbm_slam import ConditionalMapFilter
-from .pmbm_slam.tracks import extract
 from .shared.geometry import move, wrap
 from .shared.particles import guided_proposal, initial_selection, pose_moments, systematic
 
@@ -44,12 +41,17 @@ class RadioSLAM:
         )
         self.particles[:, 3] = wrap(self.particles[:, 3])
         self.log_weights = np.full(config.particles, -np.log(config.particles))
-        self.bp_map = BPMap(config, seed) if config.filter_name in BP_FILTERS else None
-        if self.bp_map is not None:
+        self.bp_map = None
+        if config.filter_name in BP_FILTERS:
+            from .bp_slam import BPMap
+
+            self.bp_map = BPMap(config, seed)
             self.engine = self.bp_map.engine
             self.maps = ()
             self.poisson = ()
         else:
+            from .pmbm_slam import ConditionalMapFilter
+
             self.map_filter = ConditionalMapFilter(config)
             self.models = self.map_filter.models
             self.engine = self.map_filter.engine
@@ -156,6 +158,8 @@ class RadioSLAM:
                 if t.label is not None and t.existence > config.extraction_threshold
             )
         else:
+            from .pmbm_slam.tracks import extract
+
             landmarks = extract(posterior, weights, config.extraction_threshold)
             if ancestors is None:
                 self.maps, self.poisson = tuple(posterior), missed

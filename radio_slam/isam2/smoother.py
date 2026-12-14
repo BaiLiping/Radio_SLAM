@@ -3,9 +3,9 @@
 from dataclasses import dataclass
 
 import numpy as np
+from bayesian_filter.distributions import Gaussian
 from gtsam import ISAM2, ISAM2Params, NonlinearFactorGraph, PriorFactorVector, Values, symbol
 from gtsam.noiseModel import Gaussian as GaussianNoise
-from rfs_filters.util.gaussian import Gaussian
 
 from ..model import Config, Estimate, Landmark, Mode, PathMatch, Scan
 from ..shared.geometry import wrap

@@ -6,7 +6,8 @@ of radio paths. The inputs are a known base station pose, an uncertain initial p
 motion controls(can be made unknown in the future) and radio observations.
 
 The default method is [GTSAM iSAM2](docs/method.md#gtsam-isam2).
-The particle methods use Bai Liping's [RFS_Filters](https://github.com/BaiLiping/RFS_Filters)
+All methods use [Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0)
+for Gaussian states, sensor geometry and scoring. The particle methods use [RFS_Filters](https://github.com/BaiLiping/RFS_Filters)
 and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations.
 
 **[Find the code for each SLAM method](radio_slam/README.md)** or follow a filter link below.
@@ -112,12 +113,9 @@ Use a new or empty output directory for each run. Replaying a demo in the same
 environment uses only the saved configuration and scans. Reference states and
 landmark IDs never enter the filter.
 
-To refresh BP_Filters in an existing environment, even if its version number
-has stayed the same, run
-
-```bash
-python -m pip install --force-reinstall --no-deps "bp-filters @ git+https://github.com/BaiLiping/BP_Filters.git@main"
-```
+[Installation](pyproject.toml) pins the three libraries to compatible Git
+commits. To update an existing environment after pulling this checkout, run
+`python -m pip install --upgrade -e ".[dev,plot]"`.
 
 ## Supply your own scans
 

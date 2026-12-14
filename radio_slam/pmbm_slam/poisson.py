@@ -3,9 +3,9 @@
 from dataclasses import replace
 
 import numpy as np
+from bayesian_filter.distributions import Gaussian
 from rfs_filters import BirthModel, Model, PMBParameters
 from rfs_filters.util.bernoulli import undetected
-from rfs_filters.util.gaussian import Gaussian
 from rfs_filters.util.mixture import Component, births
 
 from ..model import Config, Landmark, Mode
