@@ -8,7 +8,7 @@ motion controls(can be made unknown in the future) and radio observations.
 The default method is [GTSAM iSAM2](docs/method.md#gtsam-isam2).
 All methods use [Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0)
 for Gaussian states, sensor geometry and scoring. The particle methods use [RFS_Filters](https://github.com/BaiLiping/RFS_Filters)
-and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations.
+and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations. This is not directly from the authors of those papers but just call previous open sourced filters. 
 
 **[Find the code for each SLAM method](radio_slam/README.md)** or follow a filter link below.
 
