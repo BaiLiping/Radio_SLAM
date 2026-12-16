@@ -170,7 +170,7 @@ def main(argv=None):
         "--paths",
         choices=(*PATH_SETS, "paired", "tables"),
         default="canonical",
-        help="Use one source, paired for both survey peak sets, or tables for all five IEEE and I/Q sources",
+        help="Use combined for MATLAB strongest beam plus IEEE 99%%, paired for both survey peak sets, or tables for all table runs",
     )
     indoor.add_argument("--particles", type=int, default=64)
     indoor.add_argument("--bp-landmark-particles", type=int, default=128)

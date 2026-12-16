@@ -12,7 +12,7 @@ from ..model import FILTERS, available_filters
 from ..shared.geometry import move, wrap
 from ..slam import RadioSLAM
 from .comparison import NAMES, STYLES
-from .indoor import PATH_TABLES, indoor_config, load_indoor
+from .indoor import TABLE_RUNS, indoor_config, load_indoor
 
 
 def _track(job):
@@ -162,7 +162,7 @@ def compare_indoor(
     output = Path(output)
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(f"Choose an empty output directory ({output} already contains data)")
-    choices = {"paired": ("expanded", "canonical"), "tables": PATH_TABLES}.get(paths, (paths,))
+    choices = {"paired": ("expanded", "canonical"), "tables": TABLE_RUNS}.get(paths, (paths,))
     inputs = {name: load_indoor(root, paths=name) for name in choices}
     data = inputs[choices[0]]
     config = indoor_config(
@@ -199,6 +199,8 @@ def compare_indoor(
 def _run_set(data, output, paths, config, seed, jobs):
     output.mkdir(parents=True, exist_ok=True)
     write_jsonl(output / "scans.jsonl", map(scan_record, data.scans))
+    if data.combination:
+        write_csv(output / "combination.csv", data.combination)
     write_json(
         output / "inputs.json",
         dict(

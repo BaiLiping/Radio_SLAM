@@ -9,11 +9,10 @@ The paired experiment uses the original paths once on their own and once with
 the extra peaks added. All 540 estimates are online outputs from the corresponding
 frame, including the initial frame. Each pass starts with a new tracker.
 
-The graph also shows the same six methods using the [MATLAB strongest beam](indoor/tables/iq-strongest/frame-results.csv)
-and [IEEE 99.9% multipath](indoor/tables/ieee-p99.9/frame-results.csv) inputs.
-Each panel lists the four position RMSE values in legend order.
+The third curve shows the [combined MATLAB strongest beam and IEEE 99% run](indoor/tables/combined/frame-results.csv).
+Each panel lists the three position RMSE values in legend order.
 
-![Position errors by survey frame for original paths, expanded paths, MATLAB strongest beams and IEEE 99.9% multipath](indoor/comparison.png)
+![Position errors by survey frame for original, expanded and combined MATLAB strongest beam plus IEEE 99% inputs](indoor/comparison.png)
 
 The [original run](indoor/canonical/) and [expanded run](indoor/expanded/)
 each include the input hashes, replay scans, survey reference, configuration
@@ -22,10 +21,27 @@ has its own configuration and results.
 
 ## IEEE and I/Q measurements
 
-The [2D table viewer](indoor/tables/index.html) opens on IEEE 99.9%.
-Use the source selector to compare the same frame across the five
+The [2D table viewer](indoor/tables/index.html) opens on the combined run.
+Use the source selector to compare the same frame with any of the five
 [path tables](https://github.com/BaiLiping/60GHz_Indoor_Data/tree/3678d1a81b6e1bfe9cebdfd8a33098f647cd3bfc/path_sets).
-The [summary](indoor/tables/summary.csv) contains one row per source and method.
+The [summary](indoor/tables/summary.csv) contains one row per input and method.
+
+### Combined input
+
+Use `--paths combined` to run only this comparison. Each frame starts with
+the [IEEE 99% paths](indoor/tables/ieee-p99/frame-results.csv). The [MATLAB strongest beam](indoor/tables/iq-strongest/frame-results.csv)
+replaces one row if the differences are at most 1 m in path length, 4.3°
+in departure azimuth and 6.4° in arrival azimuth. Both angles wrap at 360°.
+If several rows qualify, the smallest sum of squared differences scaled by
+these thresholds wins. If none qualify, the beam is appended. Matching uses
+the measurements alone, before rotating to map coordinates.
+
+Every frame had one match. The [267 replay measurements](indoor/tables/combined/scans.jsonl)
+contain 45 MATLAB beams and 222 remaining IEEE paths. The [match log](indoor/tables/combined/combination.csv)
+uses zero-based indices and reports MATLAB minus IEEE differences. The
+strongest beam may be a reflection. No path is forced to be direct.
+
+### Run all table comparisons
 
 ```bash
 radio-slam indoor --data ../60GHz_Indoor_Data --paths tables --jobs 6 \
@@ -44,7 +60,7 @@ the published IEEE tables.
 
 Follow the [installation instructions](../README.md#run-isam2) and put the
 data checkout alongside Radio_SLAM. Run the table command above first to include
-the two additional curves. Omit `--tables results/indoor-tables` for the
+the combined curve. Omit `--tables results/indoor-tables` for the
 original and expanded comparison alone.
 
 ```bash

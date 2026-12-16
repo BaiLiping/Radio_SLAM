@@ -45,14 +45,16 @@ The reporting threshold leaves the pose update unchanged.
 
 ## Compare the 60 GHz indoor survey
 
-The graph compares four inputs from [60 GHz Indoor Data](https://github.com/BaiLiping/60GHz_Indoor_Data)
+The graph compares three inputs from [60 GHz Indoor Data](https://github.com/BaiLiping/60GHz_Indoor_Data)
 across the same 45 frames. Each curve shows the horizontal position error of
-the SLAM method named in its panel. The MATLAB example supplies one strongest
-beam per frame. The published IEEE 99.9% table supplies multiple paths per frame.
+the SLAM method named in its panel. The **combined** run uses the MATLAB
+strongest beam in place of its matching IEEE 99% path at each position.
+That gives 45 MATLAB measurements and 222 other IEEE paths, with each match
+counted once. [See the matches by frame](docs/indoor/tables/combined/combination.csv).
 
-The [2D path table viewer](docs/indoor/tables/index.html) compares all six
-methods using IEEE 99%, 99.9% and 99.99%, the strongest beam and the I/Q
-multipath replay. See the [five-source summary](docs/indoor/tables/summary.csv).
+The [2D path table viewer](docs/indoor/tables/index.html) opens on the combined
+run. The selector also includes the five individual sources for comparison.
+See the [summary by input and method](docs/indoor/tables/summary.csv).
 
 [Download the offline comparison](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/docs/indoor/index.html)
 and open it in a browser to switch between the original and expanded paths at any frame.
@@ -63,10 +65,9 @@ test of all 10,609 components.
 | --- | ---: | --- |
 | Original representative paths | 565 | [Frame estimates](docs/indoor/canonical/frame-results.csv) |
 | Original paths plus 1,171 extra peaks | 1,736 | [Frame estimates](docs/indoor/expanded/frame-results.csv) |
-| MATLAB strongest beam | 45 | [Frame estimates](docs/indoor/tables/iq-strongest/frame-results.csv) |
-| IEEE 99.9% multipath | 362 | [Frame estimates](docs/indoor/tables/ieee-p99.9/frame-results.csv) |
+| MATLAB strongest beam + IEEE 99% | 267 | [Frame estimates](docs/indoor/tables/combined/frame-results.csv) |
 
-![2D position errors and RMSE for six SLAM methods using original paths, expanded paths, MATLAB strongest beams and IEEE 99.9% multipath](docs/indoor/comparison.png)
+![2D position errors and RMSE for six SLAM methods using original, expanded and combined MATLAB strongest beam plus IEEE 99% inputs](docs/indoor/comparison.png)
 
 [Original vs. expanded per-frame changes](docs/indoor/peak-impact.csv) · [Paired survey summary](docs/indoor/summary.csv)
 

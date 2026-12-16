@@ -110,6 +110,7 @@ const frame=n=>'Frame '+String(n).padStart(3,'0');
 const selected=()=>ref.findIndex(r=>location.hash==='#frame='+r.frame_id);
 let index=selected()<0?last:selected();
 const labels={canonical:'Original paths',expanded:'Original paths + extra peaks',all:'All components, including wrapped delays',
+  combined:'MATLAB strongest + IEEE 99%',
   'ieee-p99':'IEEE 99%', 'ieee-p99.9':'IEEE 99.9%', 'ieee-p99.99':'IEEE 99.99%',
   'iq-strongest':'I/Q strongest beam', 'iq-peaks':'I/Q multipath replay'};
 $('pathSet').hidden=sets.length===1;

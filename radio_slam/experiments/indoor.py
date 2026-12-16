@@ -13,7 +13,8 @@ from ..model import Config, Scan
 from ..shared.geometry import wrap
 
 PATH_TABLES = ("ieee-p99.9", "ieee-p99", "ieee-p99.99", "iq-strongest", "iq-peaks")
-PATH_SETS = ("canonical", "expanded", "all", *PATH_TABLES)
+TABLE_RUNS = ("combined", *PATH_TABLES)
+PATH_SETS = ("canonical", "expanded", "all", *TABLE_RUNS)
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class IndoorData:
     station: tuple[float, float]
     inputs: dict[str, str]
     format: str
+    combination: tuple[dict, ...] = ()
 
 
 def _controls(previous, current):
@@ -89,6 +91,46 @@ def _table_scans(rows, frames):
     return result
 
 
+def _combine_paths(ieee, strongest):
+    """Keep the MATLAB beam once and retain the other IEEE 99% paths.
+
+    Both tables describe the same sweep. Match in the local antenna frames
+    using the survey's range and half-beamwidth gates, before yaw rotation.
+    """
+    gates = np.array([1.0, np.deg2rad(4.3), np.deg2rad(6.4)])
+    combined, audit = {}, []
+    for key, paths in ieee.items():
+        if len(strongest[key]) != 1:
+            raise ValueError(f"Expected one strongest beam at frame {key[0]}")
+        beam = strongest[key][0]
+        delta = beam - paths
+        delta[:, 1:] = wrap(delta[:, 1:])
+        eligible = np.flatnonzero((np.abs(delta) <= gates).all(axis=1))
+        if len(eligible):
+            scores = np.sum((delta[eligible] / gates) ** 2, axis=1)
+            index = int(eligible[scores.argmin()])
+            combined[key] = paths.copy()
+            combined[key][index] = beam
+        else:
+            index = None
+            combined[key] = np.vstack((paths, beam))
+        audit.append(
+            dict(
+                frame_id=key[0],
+                position=key[1],
+                ieee_paths=len(paths),
+                matched_ieee_row=index,
+                strongest_output_row=index if index is not None else len(paths),
+                retained_ieee_paths=len(combined[key]) - 1,
+                combined_paths=len(combined[key]),
+                range_delta_m=delta[index, 0] if index is not None else None,
+                tx_delta_deg=np.rad2deg(delta[index, 1]) if index is not None else None,
+                rx_delta_deg=np.rad2deg(delta[index, 2]) if index is not None else None,
+            )
+        )
+    return combined, tuple(audit)
+
+
 def load_indoor(root, *, paths="canonical"):
     """Read either release in survey order, keeping explicitly empty scans."""
     if paths not in PATH_SETS:
@@ -130,9 +172,8 @@ def _read_release(root, paths):
     by_frame = {int(r["frame_index"]): r for r in survey}
     if not frames or not len(frames) == len(survey) == len(by_frame) == meta["frame_count"]:
         raise ValueError("Inconsistent frame counts in dataset, mapping and survey")
-    tables = None
-    if paths in PATH_TABLES:
-        filename = f"path_sets/{paths}.csv"
+    tables, combination = None, ()
+    if paths in TABLE_RUNS:
         checksums = {
             name: sha
             for sha, name in (
@@ -141,10 +182,20 @@ def _read_release(root, paths):
                 if line.strip()
             )
         }
-        records = table(filename)
-        if inputs[filename] != checksums.get(filename):
-            raise ValueError(f"Path table SHA-256 mismatch in {filename}")
-        tables = _table_scans(records, frames)
+
+        def load_paths(name):
+            filename = f"path_sets/{name}.csv"
+            records = table(filename)
+            if inputs[filename] != checksums.get(filename):
+                raise ValueError(f"Path table SHA-256 mismatch in {filename}")
+            return _table_scans(records, frames)
+
+        if paths == "combined":
+            tables, combination = _combine_paths(
+                load_paths("ieee-p99"), load_paths("iq-strongest")
+            )
+        else:
+            tables = load_paths(paths)
     scans, poses, positions = [], [], []
     for i, row in enumerate(frames):
         frame, position = int(row["frame_index"]), int(row["position"])
@@ -173,7 +224,13 @@ def _read_release(root, paths):
         poses.append(pose)
         positions.append(position)
     return IndoorData(
-        tuple(scans), tuple(positions), np.array(poses), station[:2], inputs, version
+        tuple(scans),
+        tuple(positions),
+        np.array(poses),
+        station[:2],
+        inputs,
+        version,
+        combination,
     )
 
 

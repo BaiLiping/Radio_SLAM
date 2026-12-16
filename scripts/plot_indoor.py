@@ -17,8 +17,7 @@ METHODS = ("isam2", "pmbm", "gnn-pmb", "pmb", "bp-ekf", "bp-pf")
 SOURCES = {
     "canonical": ("Original", "#1e4d7b", "--", None),
     "expanded": ("Expanded", "#bb4123", "-", None),
-    "iq-strongest": ("MATLAB strongest beam", "#7942a5", "-.", None),
-    "ieee-p99.9": ("IEEE 99.9% multipath", "#007f68", "-", "o"),
+    "combined": ("MATLAB strongest beam + IEEE 99%", "#007f68", "-", "o"),
 }
 
 
@@ -54,12 +53,12 @@ def read_run(folder):
 
 
 def plot(directory, tables=None):
-    """Include the two MATLAB sources when a path-table directory is available."""
+    """Include the combined MATLAB and IEEE run when table results are available."""
     if tables is None and (directory / "tables").is_dir():
         tables = directory / "tables"
     folders = {key: directory / key for key in ("canonical", "expanded")}
     if tables is not None:
-        folders.update({key: tables / key for key in ("iq-strongest", "ieee-p99.9")})
+        folders["combined"] = tables / "combined"
     runs = {key: read_run(folder) for key, folder in folders.items()}
     frames, positions, settings, _, _ = runs["canonical"]
     for key, run in runs.items():

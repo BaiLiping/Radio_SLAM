@@ -387,9 +387,9 @@ def test_native_planar_radio_jacobians(kind, point):
             np.testing.assert_allclose(landmark[:, k], d / 2e-5, atol=1e-8)
 
 
-def test_compare_all_five_path_tables(indoor, tmp_path):
+def test_compare_path_tables_and_combined_run(indoor, tmp_path):
     pytest.importorskip("gtsam")
-    from radio_slam.experiments.indoor import PATH_TABLES
+    from radio_slam.experiments.indoor import PATH_TABLES, TABLE_RUNS
 
     folder = indoor / "path_sets"
     folder.mkdir()
@@ -430,9 +430,60 @@ def test_compare_all_five_path_tables(indoor, tmp_path):
     )
     rows = list(csv.DictReader((out / "summary.csv").read_text().splitlines()))
     assert {(r["paths"], r["method"]) for r in rows} == {
-        (k, m) for k in PATH_TABLES for m in FILTERS
+        (k, m) for k in TABLE_RUNS for m in FILTERS
     }
     assert not (out / "peak-impact.csv").exists()
     assert (out / "index.html").is_file()
     for n, k in enumerate(PATH_TABLES):
         assert next(read_scans(out / k / "scans.jsonl")).measurements[0, 0] == 6.0 + n
+    # The fixture has a 2 m gap. No path is replaced in this case.
+    combined = out / "combined"
+    together = next(read_scans(combined / "scans.jsonl"))
+    np.testing.assert_array_equal(together.measurements[:, 0], [7, 9])
+    assert (combined / "combination.csv").is_file()
+    metadata = json.loads((combined / "inputs.json").read_text())
+    assert metadata["measurements"] == 6
+    assert {
+        k for k in metadata["sha256"] if k.endswith(".csv") and k.startswith("path_sets/")
+    } == {"path_sets/ieee-p99.csv", "path_sets/iq-strongest.csv"}
+
+
+def test_combined_replaces_only_the_closest_wrapped_match(indoor):
+    folder = indoor / "path_sets"
+    folder.mkdir()
+    manifest = []
+    for name, measurements in [
+        ("ieee-p99", [(5.1, 23, 179), (5.0, 20, -179), (5.3, 35, -180)]),
+        ("iq-strongest", [(5.3, 20, 180)]),
+    ]:
+        path = folder / f"{name}.csv"
+        write_csv(
+            path,
+            [
+                dict(
+                    frame_index=i,
+                    position=i + 1,
+                    row=j,
+                    path_length_m=length,
+                    tx_azimuth_deg=departure,
+                    rx_azimuth_deg=arrival,
+                )
+                for i in [2, 0, 1]
+                for j, (length, departure, arrival) in enumerate(measurements)
+            ],
+        )
+        manifest.append(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  path_sets/{path.name}"
+        )
+    (indoor / "SHA256SUMS").write_text("\n".join(manifest) + "\n")
+    combined = load_indoor(indoor, paths="combined")
+    ieee = load_indoor(indoor, paths="ieee-p99")
+    matlab = load_indoor(indoor, paths="iq-strongest")
+    for i, scan in enumerate(combined.scans):
+        assert combined.combination[i]["matched_ieee_row"] == 1
+        assert combined.combination[i]["retained_ieee_paths"] == 2
+        assert combined.combination[i]["rx_delta_deg"] == pytest.approx(-1)
+        expected = ieee.scans[i].measurements.copy()
+        expected[1] = matlab.scans[i].measurements[0]
+        np.testing.assert_allclose(scan.measurements, expected)
+        assert scan_record(scan) == scan_record(replace(ieee.scans[i], measurements=expected))
