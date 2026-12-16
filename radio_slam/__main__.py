@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .experiments.indoor import PATH_SETS
 from .io import (
     read_config,
     read_scans,
@@ -26,6 +27,21 @@ def run(args):
         from .experiments.comparison import compare
 
         compare(output, trials=args.trials, first_seed=args.first_seed, jobs=args.jobs)
+        return
+    if args.command == "indoor":
+        from .experiments.indoor_comparison import compare_indoor
+
+        compare_indoor(
+            args.data,
+            output,
+            paths=args.paths,
+            particles=args.particles,
+            bp_landmark_particles=args.bp_landmark_particles,
+            seed=args.filter_seed,
+            jobs=args.jobs,
+            position_std=args.position_std,
+            yaw_std_deg=args.yaw_std_deg,
+        )
         return
     if args.plot:
         from .experiments.plot import plot_results
@@ -140,6 +156,35 @@ def main(argv=None):
     compare.add_argument("--jobs", type=int, default=1, help="Parallel worker processes")
     compare.add_argument(
         "--output", type=Path, required=True, help="New or empty result directory"
+    )
+    indoor = commands.add_parser("indoor", help="Compare all six methods on 60GHz_Indoor_Data")
+    indoor.add_argument(
+        "--data", type=Path, required=True, help="Directory containing DATASET.json"
+    )
+    indoor.add_argument(
+        "--output", type=Path, required=True, help="New or empty result directory"
+    )
+    indoor.add_argument(
+        "--paths",
+        choices=(*PATH_SETS, "paired"),
+        default="canonical",
+        help="Original peaks, expanded peaks, all raw components or a paired comparison of the two peak sets",
+    )
+    indoor.add_argument("--particles", type=int, default=64)
+    indoor.add_argument("--bp-landmark-particles", type=int, default=128)
+    indoor.add_argument("--filter-seed", type=int, default=123)
+    indoor.add_argument("--jobs", type=int, default=1, help="Concurrent filter runs")
+    indoor.add_argument(
+        "--position-std",
+        type=float,
+        default=0.05,
+        help="Motion standard deviation per horizontal axis in m per step",
+    )
+    indoor.add_argument(
+        "--yaw-std-deg",
+        type=float,
+        default=1.0,
+        help="Yaw process standard deviation in degrees per step",
     )
     replay = commands.add_parser("replay", help="Process unlabelled radio scans")
     replay.add_argument(

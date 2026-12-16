@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>60 GHz indoor SLAM · Frame comparison</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f7;color:#172e42;font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1360px,96%);margin:30px auto;padding:0 12px}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,34px);letter-spacing:-.04em}
+h2{font-size:17px;font-weight:650;letter-spacing:-.02em}
+small,.caption,footer{font-size:13px;color:#516477}
+header,.title,.controls,.nav,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.title{justify-content:space-between}
+.kicker{color:#006a65;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+section,.controls{background:white;border:1px solid #dce4e8;border-radius:12px;padding:18px 20px;min-width:0}
+.controls{margin:20px 0 14px;padding:14px 18px;gap:20px}
+.nav{gap:6px;flex-wrap:nowrap}
+button,select{border:1px solid #ccd7df;border-radius:7px;background:white;color:inherit;font:inherit;font-weight:550;padding:7px 10px;cursor:pointer}
+button:hover:enabled,select:hover{background:#edf5f5}button:disabled{color:#a7b3bd;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #158378;outline-offset:3px}
+input{accent-color:#00796e;flex:1;cursor:pointer;min-width:100px}
+output{min-width:172px;text-align:right;font-size:14px;font-weight:600}
+.grid{display:grid;grid-template-columns:1.04fr 1fr;gap:14px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+svg text{font:13px system-ui,sans-serif;fill:#516477}
+#chart{cursor:crosshair;margin-top:8px;touch-action:pan-y}
+.title{min-height:38px;margin-bottom:8px}
+.title select{font-size:13px}
+.legend{gap:7px 15px;margin-top:8px;font-size:13px;font-weight:600}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--color);margin-right:6px}
+.legend button{font-size:13px;border:0;padding:3px 4px;background:none}
+.legend button[aria-pressed=true]{background:#e8eff3}
+.legend button[aria-pressed=false]:hover{background:#edf5f5}
+.legend{gap:4px 8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:right;padding:10px 5px;border-bottom:1px solid #e6ecef}
+th{font-size:12px;font-weight:600;color:#526675}th:first-child,td:first-child{text-align:left;white-space:nowrap}
+tbody th{font-size:14px;color:#172e42}tbody tr:last-child>*{border-bottom:0}
+td:first-of-type{font-weight:650}tr:hover{background:#f4f8f9}
+footer{padding:18px 2px;max-width:1000px}footer p+p{margin-top:7px}
+a{color:#006a65}
+@media(max-width:1020px){.grid{grid-template-columns:1fr}section{padding:14px}main{max-width:850px}.controls{gap:12px}}
+@media(max-width:580px){main{width:100%;padding:0 10px;margin:15px auto}section,.controls{padding:11px}
+input{order:3;flex-basis:100%}.controls{justify-content:space-between;gap:8px}.nav{gap:4px}output{min-width:0;font-size:12px}
+button,select{padding:7px;font-size:13px}table,tbody th{font-size:12px}th,td{padding:9px 2px}th{font-size:11px}
+svg text{font-size:17px}.title{gap:6px}.legend{font-size:12px}h2{font-size:16px}}
+</style>
+<main>
+<header>
+<div><div class="kicker">Kampusareena · Tampere University</div>
+<h1>60 GHz indoor SLAM</h1></div>
+<div><select id="pathSet" aria-label="Path selection" hidden></select>
+<p class="caption" id="info"></p></div>
+</header>
+<div class="controls">
+<div class="nav"><button id="prev" aria-label="Previous frame">←</button>
+<select id="choose" aria-label="Survey frame"></select>
+<button id="next" aria-label="Next frame">→</button></div>
+<input type="range" min="0" id="step" aria-label="Step through frames">
+<output id="count" aria-live="polite"></output>
+</div>
+<div class="grid">
+<section>
+<div class="title"><h2>Comparison by frame</h2>
+<select id="metric" aria-label="Metric"><option value="position_error_m">Position error (m)</option>
+<option value="yaw_error_deg">Yaw error (°)</option><option value="va">Virtual anchors</option>
+<option value="sp">Scatterers</option></select></div>
+<svg id="chart" viewBox="0 0 590 257" role="img" aria-label="Six methods across the survey"></svg>
+<div class="legend" id="legend"></div>
+</section>
+<section>
+<div class="title"><h2 id="tableTitle">Online estimates</h2><select id="scope" aria-label="Table scope">
+<option value="frame">Selected frame</option><option value="run">Whole survey</option></select></div>
+<table><thead id="head"></thead><tbody id="rows"></tbody></table>
+<p class="caption" id="note"></p>
+</section>
+<section>
+<div class="title"><h2>Receiver tracks</h2><small>Map coordinates (m)</small></div>
+<svg id="route" viewBox="0 0 590 294" role="img" aria-label="Survey and online trajectories with transmitter"></svg>
+<p class="caption">The dashed line shows the survey. Colored tracks end at the selected frame.</p>
+</section>
+<section>
+<div class="title"><h2>Position relative to survey</h2><small>Map x and y offsets (m)</small></div>
+<svg id="detail" viewBox="0 0 590 294" role="img" aria-label="Position errors relative to the selected survey position"></svg>
+<p class="caption">The cross marks the surveyed position. Each dot shows one method's online estimate.</p>
+</section>
+</div>
+<footer>
+<p id="setup"></p>
+<p>The initial pose and survey increments are known. Controls alone reproduce this route exactly. The comparison measures deviations after radio updates under assumed process noise. Landmark counts describe output, with no reference map for scoring.</p>
+<p><a href="https://github.com/BaiLiping/60GHz_Indoor_Data">60 GHz indoor radio paths</a> derived from Rastorgueva-Foi et al.,
+<a href="https://doi.org/10.21227/xskh-dk87">IEEE DataPort, 2024</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
+</footer>
+</main>
+<script>
+const data=__EXPERIMENT__;
+const $=id=>document.getElementById(id), sets=Object.keys(data.runs), paired=sets.length===2;
+let run=data.runs[sets[0]], ref=run.reference, focusMethod=null;
+const last=ref.length-1, methods=run.summary.map(r=>r.method), colors=data.colors;
+const estimates=Object.values(data.runs).flatMap(r=>r.estimates);
+const tracks=Object.fromEntries(sets.map(k=>[k,methods.map(m=>data.runs[k].estimates.filter(r=>r.method===m))]));
+let series=tracks[sets[0]];
+const tag=m=>'<span class="dot" style="--color:'+colors[m]+'"></span>'+data.names[m];
+const line=(x,y,X,Y,color='#dae3e9',width=1)=>'<line x1="'+x+'" y1="'+y+'" x2="'+X+'" y2="'+Y+'" stroke="'+color+'" stroke-width="'+width+'"/>';
+const label=(x,y,s,a='middle')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+a+'">'+s+'</text>';
+const dot=(x,y,c,r=5)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'" stroke="white" stroke-width="1.5"/>';
+const trace=(pairs,c,dash='')=>'<polyline points="'+pairs.map(p=>p.join(',')).join(' ')+'" fill="none" stroke="'+c+'" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="'+dash+'"/>';
+const frame=n=>'Frame '+String(n).padStart(3,'0');
+const selected=()=>ref.findIndex(r=>location.hash==='#frame='+r.frame_id);
+let index=selected()<0?last:selected();
+const labels={canonical:'Original paths',expanded:'Original paths + extra peaks',all:'All components, including wrapped delays'};
+$('pathSet').hidden=!paired;
+$('pathSet').innerHTML=sets.map(k=>'<option value="'+k+'">'+labels[k]+'</option>').join('');
+function selectSet(k){
+  run=data.runs[k]; ref=run.reference; series=tracks[k];
+  $('info').textContent=(paired?'':labels[k]+' · ')+ref.length+' positions  ·  '+ref.reduce((s,r)=>s+r.paths,0).toLocaleString('en-US')+' observations  ·  Seed '+data.seed;
+  draw(index);
+}
+$('setup').textContent='Planar range and azimuth tracking. Each transition uses one nominal second. Process noise per step is '+data.sigma[0]+' m per axis and '+data.sigma[1]+'° in yaw. We assume zero residual clock bias. Particle methods use '+data.particles+' receiver samples. BP-PF uses '+data.bp_landmark_particles+' samples per landmark type.';
+$('legend').innerHTML=methods.map(m=>'<button type="button" aria-pressed="false" title="Highlight '+data.names[m]+'">'+tag(m)+'</button>').join('');
+const opacity=j=>focusMethod===null||focusMethod===j?1:0.14;
+const layer=(j,svg)=>'<g opacity="'+opacity(j)+'">'+svg+'</g>';
+$('choose').innerHTML=ref.map((r,i)=>'<option value="'+i+'">'+frame(r.frame_id)+'</option>').join('');
+$('step').max=last;
+function chart(){
+  const k=$('metric').value, peak=Math.max(...estimates.map(r=>r[k]),0.01);
+  const tick=k==='va'||k==='sp'?Math.ceil(peak/4):Math.ceil(peak*100/4)/100;
+  const x=i=>52+i*514/Math.max(1,last), y=v=>216-v/tick*50;
+  let g='';
+  for(let i=0;i<5;i++) g+=line(52,y(i*tick),566,y(i*tick))+label(44,y(i*tick)+5,+(i*tick).toFixed(2),'end');
+  const ticks=Array.from(new Set(Array.from({length:Math.min(7,ref.length)},(_,i)=>Math.round(i*last/Math.max(1,Math.min(6,last))))));
+  for(const i of ticks)g+=label(x(i),241,ref[i].frame_id);
+  g+=line(x(index),10,x(index),220,'#8293a5',1.5);
+  series.forEach((s,j)=>{g+=layer(j,trace(s.map((r,i)=>[x(i),y(r[k])]),colors[methods[j]]))});
+  series.forEach((s,j)=>{g+=layer(j,dot(x(index),y(s[index][k]),colors[methods[j]]))});
+  $('chart').innerHTML=g;
+}
+function table(){
+  const whole=$('scope').value==='run';
+  $('tableTitle').textContent=whole?'Survey summary':frame(ref[index].frame_id);
+  const fields=whole?['Method','XY (m)','Yaw (°)','Last VA','Last SP']:['Method','XY (m)','Yaw (°)','VA','SP'];
+  if(paired) fields.splice(2,0,'Δ XY (m)');
+  $('head').innerHTML='<tr>'+fields.map(t=>'<th scope="col">'+t+'</th>').join('')+'</tr>';
+  $('rows').innerHTML=methods.map((m,j)=>{
+    const r=whole?run.summary[j]:series[j][index];
+    const values=whole?[r.position_rmse_m.toFixed(3),r.yaw_rmse_deg.toFixed(2),r.final_va,r.final_sp]:
+      [r.position_error_m.toFixed(3),r.yaw_error_deg.toFixed(2),r.va,r.sp];
+    if(paired){
+      const xy=k=>whole?data.runs[k].summary[j].position_rmse_m:tracks[k][j][index].position_error_m;
+      const diff=xy('expanded')-xy('canonical');
+      values.splice(1,0,(diff>=0.0005?'+':'')+(Math.abs(diff)<0.0005?0:diff).toFixed(3));
+    }
+    return '<tr'+(focusMethod===j?' style="background:#edf5f5"':'')+'><th scope="row">'+tag(m)+'</th>'+values.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+  }).join('');
+  $('note').textContent=(whole?'Root mean square errors over all frames. ':'Absolute position and yaw errors. ')+
+    (paired?'Δ XY is expanded minus original. Negative values mean lower error with extra peaks. ':'')+
+    'VA and SP count reported virtual anchors and scatterers.';
+}
+const xs=[...ref,...estimates].map(r=>r.x_m).concat(data.station[0]);
+const ys=[...ref,...estimates].map(r=>r.y_m).concat(data.station[1]);
+const cx=(Math.min(...xs)+Math.max(...xs))/2, cy=(Math.min(...ys)+Math.max(...ys))/2;
+const scale=Math.min(490/Math.max(1,Math.max(...xs)-Math.min(...xs)),216/Math.max(1,Math.max(...ys)-Math.min(...ys)));
+const radius=Math.max(0.1,Math.ceil(10*Math.max(...estimates.map(r=>r.position_error_m)))/10);
+function maps(){
+  const x=v=>295+(v-cx)*scale,y=v=>138-(v-cy)*scale;
+  const project=r=>[x(r.x_m),y(r.y_m)], r=ref[index];
+  let g='';
+  for(let a=Math.ceil(cx-245/scale);a<=cx+245/scale;a++) if(a%3===0)g+=line(x(a),12,x(a),260)+label(x(a),282,a);
+  for(let a=Math.ceil(cy-122/scale);a<=cy+122/scale;a++) if(a%2===0)g+=line(45,y(a),550,y(a))+label(36,y(a)+5,a,'end');
+  g+=trace(ref.map(project),'#65798b','5 4');
+  const [tx,ty]=data.station;
+  g+=dot(x(tx),y(ty),'#172e42',7)+label(x(tx)+12,y(ty)+5,'TX','start');
+  for(const [j,s] of series.entries()){
+    g+=layer(j,trace(s.slice(0,index+1).map(project),colors[methods[j]])+dot(...project(s[index]),colors[methods[j]]));
+  }
+  $('route').innerHTML=g+dot(...project(r),'#172e42',4);
+  const xx=v=>295+v*113/radius,yy=v=>143-v*113/radius;
+  g='';
+  for(let n=-2;n<=2;n++){
+    const a=radius*n/2,t=+a.toFixed(2);
+    g+=line(xx(a),25,xx(a),260)+label(xx(a),282,t)+line(176,yy(a),414,yy(a))+label(164,yy(a)+5,t,'end');
+  }
+  g+=line(285,143,305,143,'#172e42',2)+line(295,133,295,153,'#172e42',2);
+  for(const [j,s] of series.entries()){
+    const m=methods[j],p=s[index],dx=p.x_m-r.x_m,dy=p.y_m-r.y_m;
+    g+=layer(j,'<title>'+data.names[m]+' ('+dx.toFixed(3)+', '+dy.toFixed(3)+') m</title>'+dot(xx(dx),yy(dy),colors[m],6));
+  }
+  $('detail').innerHTML=g;
+}
+function draw(i){
+  index=Math.max(0,Math.min(last,i));$('prev').disabled=index===0;$('next').disabled=index===last;
+  $('step').value=$('choose').value=index;
+  $('count').textContent='Position '+ref[index].position+' · '+ref[index].paths+' paths';
+  chart();table();maps();
+}
+function go(i){
+  draw(i);
+  history.replaceState(null,'','#frame='+ref[index].frame_id);
+}
+$('step').oninput=e=>go(+e.target.value);$('choose').onchange=e=>go(+e.target.value);
+$('prev').onclick=()=>go(index-1);$('next').onclick=()=>go(index+1);
+$('metric').onchange=chart;$('scope').onchange=table;
+$('pathSet').onchange=e=>selectSet(e.target.value);
+const buttons=[...$('legend').querySelectorAll('button')];
+buttons.forEach((b,j)=>b.onclick=()=>{
+  focusMethod=focusMethod===j?null:j;
+  buttons.forEach((el,k)=>el.setAttribute('aria-pressed',String(focusMethod===k)));
+  draw(index);
+});
+$('chart').onclick=e=>{const b=$('chart').getBoundingClientRect();go(Math.round(((e.clientX-b.left)*590/b.width-52)/514*last))};
+window.onhashchange=()=>draw(selected()<0?last:selected());
+document.addEventListener('keydown',e=>{
+  if(e.target.matches('input,select')||e.metaKey||e.altKey||e.ctrlKey)return;
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft')go(index+(e.key==='ArrowRight'?1:-1));
+});
+selectSet(sets[0]);
+</script>
+</html>

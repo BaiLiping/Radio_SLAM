@@ -39,5 +39,8 @@ resampling and metrics. The radio-specific models stay in this package.
 - [`__main__.py`](__main__.py) runs the commands. [`io.py`](io.py) reads
   scans and saves estimates. [`experiments/`](experiments/) contains the
   simulator, filter comparisons and plotting code.
+- [Indoor data](experiments/indoor.py) reads the 60 GHz paths and computes
+  survey increments. [Indoor comparison](experiments/indoor_comparison.py)
+  runs the six estimators and scores the saved online estimates by frame.
 
 [Run a demo](../README.md#run-isam2) · [Read the equations](../docs/method.md)

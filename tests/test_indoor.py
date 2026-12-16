@@ -1,0 +1,290 @@
+"""Planar likelihoods, known controls and the indoor experiment on a tiny local release."""
+
+import csv
+import hashlib
+import json
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from bayesian_filter.distributions import Gaussian
+from scipy.stats import multivariate_normal
+
+from radio_slam import FILTERS, RadioSLAM, Scan, available_filters
+from radio_slam.__main__ import main
+from radio_slam.experiments.indoor import indoor_config, load_indoor
+from radio_slam.io import read_config, read_scans, scan_record, write_csv, write_json
+from radio_slam.shared.geometry import PLANAR_ROWS, measurement, move, residual
+from radio_slam.shared.likelihoods import _fit_birth, gaussian_hits
+
+
+@pytest.fixture
+def indoor(tmp_path):
+    """Shuffled CSV rows, a rear arrival, an extra component and an empty frame."""
+    mapping, survey = [], []
+    for frame, x, y, yaw in [(0, 0, 0, 0), (1, 0, -0.5, 0), (2, -0.3, -0.7, 45)]:
+        path = tmp_path / f"frame_{frame:03}.npz"
+        n = 0 if frame == 1 else 3
+        np.savez(
+            path,
+            path_length_m=np.array([9.0, 50.0, 6.0])[:n],
+            tx_azimuth_rad=np.deg2rad([40, 20, -120][:n]),
+            rx_azimuth_rad=np.deg2rad([35, 40, -210][:n]),
+            canonical_measurement_row=np.array([1, -1, 0])[:n],
+        )
+        mapping.append(
+            dict(
+                frame_index=frame,
+                position=frame + 1,
+                local_time=f"12:00:0{3 - frame}",
+                raw_component_count=n,
+                measurement_count=2 if n else 0,
+                parameters_path=path.name,
+                parameters_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            )
+        )
+        survey.append(
+            dict(
+                frame_index=frame,
+                position=frame + 1,
+                rx_x_m=x,
+                rx_y_m=y,
+                rx_yaw_deg=yaw,
+                tx_x_m=3,
+                tx_y_m=4,
+                tx_yaw_deg=-90,
+            )
+        )
+    write_csv(tmp_path / "mapping.csv", mapping[::-1])
+    write_csv(tmp_path / "survey.csv", survey[1:] + survey[:1])
+    write_json(
+        tmp_path / "DATASET.json",
+        dict(
+            format="indoor_radio_paths_v1",
+            frame_count=3,
+            frame_mapping="mapping.csv",
+            survey="survey.csv",
+            elevation_measured=False,
+        ),
+    )
+    return tmp_path
+
+
+def test_canonical_rows_and_control_only_motion(indoor):
+    data = load_indoor(indoor)
+    assert data.positions == (1, 2, 3) and data.station == (3, 4, 0)
+    assert [s.time_s for s in data.scans] == [0, 1, 2]
+    first, side, turn = data.scans
+    assert first.speed == first.lateral_speed == first.turn_rate == 0
+    np.testing.assert_allclose(
+        first.measurements,
+        [[6, np.deg2rad(150), np.deg2rad(150)], [9, np.deg2rad(-50), np.deg2rad(35)]],
+    )
+    assert side.measurements.shape == (0, 3) and side.speed == 0 and side.lateral_speed == -0.5
+    assert turn.turn_rate == pytest.approx(np.pi / 4)
+    state = np.array(indoor_config(data).initial_mean)
+    for scan, pose in zip(data.scans, data.survey, strict=True):
+        state = move(state, 1, scan.speed, scan.turn_rate, scan.climb_rate, scan.lateral_speed)
+        np.testing.assert_allclose(state[[0, 1, 3]], pose, atol=1e-14)
+        recovered = Scan(**scan_record(scan))
+        np.testing.assert_array_equal(recovered.measurements, scan.measurements)
+        assert recovered.lateral_speed == scan.lateral_speed
+    assert list(load_indoor(indoor, paths="all").scans[0].measurements[:, 0]) == [9, 50, 6]
+
+
+def test_parameter_hash_and_survey_join(indoor):
+    f = indoor / "frame_001.npz"
+    f.write_bytes(f.read_bytes() + b"changed")
+    with pytest.raises(ValueError, match="SHA-256"):
+        load_indoor(indoor)
+    survey = indoor / "survey.csv"
+    rows = list(csv.DictReader(survey.read_text().splitlines()))
+    rows[-1]["position"] = "99"
+    write_csv(survey, rows)
+    with pytest.raises(ValueError, match="correspondence"):
+        load_indoor(indoor)
+
+
+def test_planar_uses_three_channels_only(indoor):
+    cfg = indoor_config(load_indoor(indoor), filter_name="pmb")
+    with pytest.raises(ValueError, match="common height"):
+        replace(cfg, process_std=(0.1,) * 5)
+    with pytest.raises(ValueError, match="planar geometry"):
+        RadioSLAM(cfg).step(Scan(0, 0, []))
+    wrapped = residual([1, np.pi - 0.1, -np.pi + 0.1], [1, -np.pi + 0.1, np.pi - 0.1])
+    np.testing.assert_allclose(wrapped, [0, -0.2, 0.2])
+    ue = np.array(cfg.initial_mean)
+    z = measurement("BS", None, ue, cfg.base_station)[PLANAR_ROWS]
+    noise = np.diag(np.square(cfg.measurement_std))
+    scan = Scan(0, 0, [z, z], covariance=[noise, 2 * noise], planar=True)
+    _, cols, density, *_ = gaussian_hits(
+        "BS",
+        np.zeros((1, 3)),
+        np.zeros((1, 3, 3)),
+        ue[None],
+        scan,
+        cfg.base_station,
+        scan.covariance,
+        cfg.gate,
+    )
+    assert list(cols) == [0, 1]
+    expected = [multivariate_normal.pdf(np.zeros(3), cov=r) for r in scan.covariance]
+    np.testing.assert_allclose(density, expected)
+    sp = np.array([1.0, -3.0, 0.0])
+    prior = Gaussian(np.array(cfg.base_station), np.eye(3) * 100)
+    z = measurement("SP", sp, ue, cfg.base_station)[PLANAR_ROWS]
+    _, point, cov, _ = _fit_birth("SP", prior, ue[None], z[None], cfg.base_station, noise)
+    assert np.linalg.norm(point[0, 0] - sp) < 0.05
+    assert not cov[..., 2, :].any() and not cov[..., :, 2].any()
+
+
+@pytest.mark.parametrize("name", available_filters())
+def test_repeated_planar_landmark_and_lateral_controls(indoor, name):
+    cfg = indoor_config(
+        load_indoor(indoor), particles=10, filter_name=name, scatterer_range=15.0
+    )
+    solver = RadioSLAM(cfg, seed=51)
+    ue = np.array(cfg.initial_mean)
+    estimates = []
+    for i in range(4):
+        ue = move(ue, 1, 0, 0, 0, -0.3 if i else 0.0)
+        obs = [
+            measurement(k, p, ue, cfg.base_station)[PLANAR_ROWS]
+            for k, p in [("BS", None), ("SP", np.array([1.0, -3.0, 0.0]))]
+        ]
+        estimates.append(
+            solver.step(Scan(i, i, obs, lateral_speed=-0.3 if i else 0.0, planar=True))
+        )
+    assert np.linalg.norm(estimates[-1].mean[:2] - ue[:2]) < 0.25
+    assert estimates[-1].landmarks
+    for e in estimates:
+        assert e.mean[2] == e.mean[4] == 0
+        for t in e.landmarks:
+            assert t.best.state.mean[2] == 0 and t.best.state.covariance[2, 2] == 0
+
+
+def test_indoor_cli_and_replay(indoor, tmp_path):
+    pytest.importorskip("gtsam")
+    out = tmp_path / "comparison"
+    main(
+        [
+            "indoor",
+            "--data",
+            str(indoor),
+            "--output",
+            str(out),
+            "--particles",
+            "6",
+            "--filter-seed",
+            "91",
+        ]
+    )
+    assert "__EXPERIMENT__" not in (out / "index.html").read_text()
+    rows = list(csv.DictReader((out / "frame-results.csv").read_text().splitlines()))
+    assert len(rows) == len(FILTERS) * 3
+    for frame in range(3):
+        group = [r for r in rows if int(r["frame_id"]) == frame]
+        assert [r["method"] for r in group] == list(FILTERS)
+        assert all(int(r["paths"]) == (0 if frame == 1 else 2) for r in group)
+    scans = list(read_scans(out / "scans.jsonl"))
+    assert [s.measurements.shape[1] for s in scans] == [3, 3, 3]
+    assert all("rx_x_m" not in scan_record(s) for s in scans)
+    for method in FILTERS:
+        config, seed = read_config(out / method / "config.json")
+        assert seed == 91 and config.filter_name == method
+        assert config.initial_std == (0.0,) * 5
+        assert config.process_std == (0.05, 0.05, 0, np.deg2rad(1), 0)
+        replay = RadioSLAM(config, seed=seed)
+        expected = [
+            json.loads(line)["mean"]
+            for line in (out / method / "estimates.jsonl").read_text().splitlines()
+        ]
+        np.testing.assert_allclose([replay.step(s).mean for s in scans], expected)
+
+
+def test_planar_assignment_and_motion_jacobian():
+    pytest.importorskip("gtsam")
+    from radio_slam.isam2.association import Match, associate
+    from radio_slam.isam2.factors import motion_model
+
+    edges = [
+        Match(1, 1, "SP", 8),
+        Match(1, 2, "SP", 7),
+        Match(2, 1, "SP", 6),
+        Match(3, 1, "SP", 2),
+    ]
+    assert associate(edges, dense=True) == associate(edges) == {1: edges[2], 2: edges[1]}
+    state = np.array([5, -2, 0, 0.4, 0])
+    controls = (1.5, 0.3, -0.4, 0, 0.8)
+    _, jac = motion_model(state, controls)
+    step = np.eye(5)[3] * 1e-6
+    numerical = (move(state + step, *controls) - move(state - step, *controls)) / (2e-6)
+    np.testing.assert_allclose(numerical, jac[:, 3], atol=1e-9)
+
+
+def test_expanded_inputs_and_paired_comparison(indoor, tmp_path):
+    with pytest.raises(ValueError, match="require indoor_radio_paths_v2"):
+        load_indoor(indoor, paths="expanded")
+    meta = json.loads((indoor / "DATASET.json").read_text())
+    meta["format"] = "indoor_radio_paths_v2"
+    write_json(indoor / "DATASET.json", meta)
+    mapping = list(csv.DictReader((indoor / "mapping.csv").read_text().splitlines()))
+    for r in mapping:
+        path = indoor / f"extra_{r['frame_index']}.npz"
+        np.savez(
+            path,
+            path_length_m=[11.0, 37.0],
+            tx_azimuth_rad=[0.1, 0.2],
+            rx_azimuth_rad=[0.3, 0.4],
+            additional_path_row=[0, -1],
+        )
+        r.update(
+            additional_file=path.name,
+            additional_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            additional_rows=2,
+            additional_paths=1,
+        )
+    write_csv(indoor / "mapping.csv", mapping)
+    expanded = load_indoor(indoor, paths="expanded")
+    canonical = load_indoor(indoor)
+    assert [len(s.measurements) for s in expanded.scans] == [3, 1, 3]
+    for e, c in zip(expanded.scans, canonical.scans, strict=True):
+        np.testing.assert_array_equal(e.measurements[:-1], c.measurements)
+        assert e.measurements[-1, 0] == 11
+        assert (
+            e.speed == c.speed
+            and e.turn_rate == c.turn_rate
+            and e.lateral_speed == c.lateral_speed
+        )
+    raw = load_indoor(indoor, paths="all")
+    np.testing.assert_array_equal(raw.scans[0].measurements[:, 0], [9, 50, 6, 11, 37])
+    pytest.importorskip("gtsam")
+    out = tmp_path / "paired"
+    main(
+        [
+            "indoor",
+            "--paths",
+            "paired",
+            "--data",
+            str(indoor),
+            "--output",
+            str(out),
+            "--particles",
+            "6",
+        ]
+    )
+    assert (out / "index.html").is_file()
+    impact = list(csv.DictReader((out / "peak-impact.csv").read_text().splitlines()))
+    assert len(impact) == 3 * len(FILTERS)
+    for row in impact:
+        assert row["extra_peaks"] == "1"
+        assert float(row["change_xy_m"]) == pytest.approx(
+            float(row["expanded_xy_m"]) - float(row["original_xy_m"])
+        )
+    for name in FILTERS:
+        assert read_config(out / "expanded" / name / "config.json") == read_config(
+            out / "canonical" / name / "config.json"
+        )
+    (indoor / "extra_1.npz").write_bytes(b"truncated")
+    with pytest.raises(ValueError, match="SHA-256"):
+        load_indoor(indoor, paths="expanded")

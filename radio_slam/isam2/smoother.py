@@ -57,11 +57,16 @@ class ISAM2SLAM:
         if not hasattr(ISAM2, "jointMarginalCovariance"):
             raise ValueError('Install GTSAM 4.3 with pip install -e ".[isam2]"')
         params = ISAM2Params()
+        if config.planar:
+            # Dense indoor scans can match many nearly coincident returns.
+            # QR avoids forming the less well-conditioned normal equations.
+            params.setFactorization("QR")
         params.relinearizeSkip = 1
         params.setRelinearizeThreshold(0.01)
         self.engine = ISAM2(params)
         self.config = config
         self.station = np.asarray(config.base_station)
+        self.dim = 2 if config.planar else 3
         self.pose = initial_receiver(self.engine, config)
         self.priors = {
             kind: Gaussian(self.station, np.eye(3) * std**2)
@@ -92,7 +97,7 @@ class ISAM2SLAM:
         args = self.config, scan, noise, unused
         yield from gated_matches(*args, 0, "BS", mean, None, pose_cov)
         for key, track in self.tracks.items():
-            joint = projected_covariance(engine, jac, {key: np.eye(3)})
+            joint = projected_covariance(engine, jac, {key: np.eye(self.dim)})
             point = engine.calculateEstimateVector(key)
             yield from gated_matches(*args, key, track.kind, mean, point, joint)
         for key, hit in self.pending.items():
@@ -125,8 +130,10 @@ class ISAM2SLAM:
                 delta = pose - first.mean
                 delta[3] = wrap(delta[3])
                 values.insert(key, mode.point + mode.derivative @ delta)
-                prior = GaussianNoise.Covariance(self.priors[kind].covariance)
-                graph.add(PriorFactorVector(key, self.station, prior))
+                prior = GaussianNoise.Covariance(
+                    self.priors[kind].covariance[: self.dim, : self.dim]
+                )
+                graph.add(PriorFactorVector(key, self.station[: self.dim], prior))
                 # The inverse fit only initializes the point. Insert each raw
                 # observation once, including the saved first detection.
                 graph.add(
@@ -161,8 +168,11 @@ class ISAM2SLAM:
                 weight = intensity[0, j] / unused[j]
                 if weight <= self.config.existence_threshold:
                     continue
-                point, cov = points[0, j], covariances[0, j]
-                _, receiver, landmark = radio_model(kind, point, mean, self.station)
+                point = points[0, j, : self.dim]
+                cov = covariances[0, j, : self.dim, : self.dim]
+                _, receiver, landmark = radio_model(
+                    kind, point, mean, self.station, planar=scan.planar
+                )
                 derivative = -cov @ landmark.T @ np.linalg.solve(noise[j], receiver)
                 candidates.append(Candidate(kind, weight, point, cov, derivative))
             if not candidates:
@@ -186,6 +196,9 @@ class ISAM2SLAM:
             if track.hits >= self.config.isam2_min_hits:
                 point = self.engine.calculateEstimateVector(key)
                 covariance = self.engine.marginalCovariance(key)
+                if self.config.planar:
+                    point = np.r_[point, self.station[2]]
+                    covariance = np.pad(covariance, ((0, 1), (0, 1)))
                 state = Gaussian(point, (covariance + covariance.T) / 2)
                 yield Landmark(track.label, 1.0, (Mode(track.kind, 1.0, state),))
 
@@ -193,16 +206,18 @@ class ISAM2SLAM:
         """Freeze each online estimate at the end of its scan, even on a later revisit."""
         self.index += 1
         if dt:
-            controls = (dt, scan.speed, scan.turn_rate, scan.climb_rate)
+            controls = (dt, scan.speed, scan.turn_rate, scan.climb_rate, scan.lateral_speed)
             self.pose = predict(
                 self.engine, self.pose, self.index, controls, self.config.process_std
             )
         paths = [None] * len(scan.measurements)
-        noise = np.broadcast_to(noise, (len(paths), 5, 5))
+        noise = np.broadcast_to(noise, (len(paths), *noise.shape[-2:]))
         if paths:
             predicted, jac = self.pose.evaluate(self.engine.calculateEstimateVector)
             unused, _ = self._births(scan, noise, predicted)
-            matches = associate(self._edges(scan, noise, predicted, jac, unused))
+            matches = associate(
+                self._edges(scan, noise, predicted, jac, unused), dense=scan.planar
+            )
             self._insert(scan, noise, matches, paths)
         self.pending = {
             key: hit for key, hit in self.pending.items() if self.index - hit.index < 3

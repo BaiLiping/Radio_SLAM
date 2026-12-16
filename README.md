@@ -3,7 +3,8 @@
 Estimate a moving receiver's 3D position, heading and clock bias while building a
 3D map of virtual anchors and scattering points. Each scan is an unordered set
 of radio paths. The inputs are a known base station pose, an uncertain initial pose,
-motion controls(can be made unknown in the future) and radio observations.
+motion controls and radio observations. The [60 GHz indoor experiment](#compare-the-60-ghz-indoor-survey)
+uses a planar model and a known starting pose.
 
 The default method is [GTSAM iSAM2](docs/method.md#gtsam-isam2).
 All methods use [Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0)
@@ -42,6 +43,34 @@ existing or new landmark, or is clutter. A second matching observation adds a
 landmark to the graph along with both raw measurements. By default the map
 reports it after three matches. Use `--isam2-min-hits 2` for earlier readout.
 The reporting threshold leaves the pose update unchanged.
+
+## Compare the 60 GHz indoor survey
+
+[Download the offline comparison](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/docs/indoor/index.html)
+and open it in a browser to switch between the two experiments at any frame.
+The [experiment notes](docs/indoor.md) explain the assumptions and include a separate
+test of all 10,609 components.
+
+| Experiment | Measurements across 45 frames | Results for six methods |
+| --- | ---: | --- |
+| Original representative paths | 565 | [Frame estimates](docs/indoor/canonical/frame-results.csv) |
+| Original paths plus 1,171 extra peaks | 1,736 | [Frame estimates](docs/indoor/expanded/frame-results.csv) |
+| Paired comparison | Same controls and seed | [Per-frame changes](docs/indoor/peak-impact.csv) · [Survey summary](docs/indoor/summary.csv) |
+
+![Position error at each survey frame for both path sets and all six methods](docs/indoor/comparison.png)
+
+With the environment above, clone the data alongside this repository if needed.
+
+```bash
+git clone https://github.com/BaiLiping/60GHz_Indoor_Data.git ../60GHz_Indoor_Data
+radio-slam indoor --data ../60GHz_Indoor_Data --paths paired --jobs 6 \
+  --output results/indoor
+```
+
+Open `results/indoor/index.html` to step through the new run.
+Each of the six filters receives the same scans and exact survey increments
+within each run. These increments already reproduce the surveyed route, so the
+errors measure deviations under the assumed process noise and radio updates.
 
 ## Results by frame
 
@@ -129,7 +158,7 @@ settings and `filter_seed` with a nonnegative integer. Start from the demo's
 {"frame_id":11,"time_s":1.0,"speed":22.22,"turn_rate":0.314159,"measurements":[]}
 ```
 
-Each path has **five** entries. Units are metres and radians.
+Each 3D path has **five** entries. Units are metres and radians.
 
 | Column | Meaning |
 | --- | --- |
@@ -141,6 +170,12 @@ Azimuth increases from +x toward +y. Elevation is measured above the horizontal.
 The estimator wraps both azimuth residuals. Use `covariance` for a 5 × 5
 measurement covariance or one such matrix per row. Otherwise the diagonal
 variances come from `measurement_std`.
+
+For a planar replay, set `planar` to true on every scan and supply only columns
+1, 2 and 4. Use three measurement standard deviations or 3 × 3 covariances.
+Set the station and receiver to a common fixed height, zero climb and zero
+vertical prior and process uncertainty. Positive `lateral_speed` means motion
+to the receiver's left, independent of forward `speed`.
 
 Frame IDs are nonnegative integers. IDs and timestamps increase strictly, with
 gaps allowed. An initial scan at `initial_time` updates once without motion.

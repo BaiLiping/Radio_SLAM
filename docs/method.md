@@ -7,6 +7,9 @@ a time. Each path can be direct, a return from one existing landmark, a
 first detection or clutter. Reobserved landmarks can correct the receiver
 pose even when the direct path is missing.
 
+This page describes the 3D model. The [indoor experiment](indoor.md)
+restricts the geometry to a plane and uses forward and lateral controls.
+
 * **[PMBM, GNN-PMB and PMB](../radio_slam/pmbm_slam/filter.py)** use a
   Rao–Blackwellized particle filter. Each receiver particle has a conditional map and receives the likelihood of its own
   association hypotheses.

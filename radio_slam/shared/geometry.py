@@ -3,22 +3,29 @@
 import numpy as np
 from bayesian_filter.measurement import spherical, wrap
 
+PLANAR_ROWS = [0, 1, 3]  # length, departure azimuth, arrival azimuth
+
 
 def residual(observed, expected):
     """Only departure and arrival azimuths cross the angle cut."""
     delta = np.subtract(observed, expected, dtype=float)
-    delta[..., [1, 3]] = wrap(delta[..., [1, 3]])
+    angles = [1, 2] if delta.shape[-1] == 3 else [1, 3]
+    delta[..., angles] = wrap(delta[..., angles])
     return delta
 
 
-def move(states, dt, speed, turn_rate, climb_rate=0.0):
-    """Constant turn, horizontal speed and vertical speed, including zero turn."""
+def move(states, dt, speed, turn_rate, climb_rate=0.0, lateral_speed=0.0):
+    """Integrate constant forward, leftward and vertical speeds and yaw rate."""
     moved = np.array(states, dtype=float, copy=True)
     turn = turn_rate * dt
     angle = moved[..., 3] + turn / 2
     distance = speed * dt * np.sinc(turn / (2 * np.pi))
     moved[..., 0] += distance * np.cos(angle)
     moved[..., 1] += distance * np.sin(angle)
+    if lateral_speed:
+        lateral = lateral_speed * dt * np.sinc(turn / (2 * np.pi))
+        moved[..., 0] -= lateral * np.sin(angle)
+        moved[..., 1] += lateral * np.cos(angle)
     moved[..., 2] += climb_rate * dt
     moved[..., 3] = wrap(moved[..., 3] + turn)
     return moved
@@ -118,8 +125,9 @@ def inverse(kind, observations, ue, bs):
     """
     ue, bs = np.asarray(ue), np.asarray(bs)
     length = observations[..., 0] - ue[..., 4]
-    az = observations[..., 3] + ue[..., 3]
-    el = np.broadcast_to(observations[..., 4], az.shape)
+    planar = observations.shape[-1] == 3
+    az = observations[..., 2 if planar else 3] + ue[..., 3]
+    el = np.zeros_like(az) if planar else np.broadcast_to(observations[..., 4], az.shape)
     ray = np.stack((np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)), axis=-1)
     baseline = ue[..., :3] - bs
     direct = np.linalg.norm(baseline, axis=-1)

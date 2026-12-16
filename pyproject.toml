@@ -34,6 +34,9 @@ radio-slam = "radio_slam.__main__:main"
 include = ["radio_slam", "radio_slam.*"]
 namespaces = false
 
+[tool.setuptools.package-data]
+"radio_slam.experiments" = ["indoor.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"

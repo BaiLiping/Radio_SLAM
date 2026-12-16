@@ -1,4 +1,4 @@
-"""GTSAM factors for the receiver motion and five-channel radio geometry."""
+"""GTSAM factors for the receiver motion and radio geometry."""
 
 from dataclasses import dataclass
 
@@ -8,7 +8,7 @@ from gtsam import CustomFactor, NonlinearFactorGraph, PriorFactorVector, Values,
 from gtsam.noiseModel import Diagonal as DiagonalNoise
 from gtsam.noiseModel import Gaussian as GaussianNoise
 
-from ..shared.geometry import linearize, move, residual, wrap
+from ..shared.geometry import PLANAR_ROWS, linearize, move, residual, wrap
 
 
 def motion_model(state, controls):
@@ -20,8 +20,10 @@ def motion_model(state, controls):
     return predicted, jacobian
 
 
-def radio_model(kind, point, ue, bs):
+def radio_model(kind, point, ue, bs, *, planar=False):
     """Return predicted path, receiver and landmark Jacobians, or reject the ray."""
+    if planar and point is not None:
+        point = np.r_[point, bs[2]]
     predicted, landmark, valid = linearize(kind, point, ue, bs)
     if not valid:
         return None
@@ -38,6 +40,8 @@ def radio_model(kind, point, ue, bs):
         normal = normal / np.linalg.norm(normal)
         mirror = np.eye(3) - 2 * np.outer(normal, normal)
         receiver[1:3, :3] = spherical(-mirror @ arrival)[1][1:] @ mirror
+    if planar:
+        return predicted[PLANAR_ROWS], receiver[PLANAR_ROWS], landmark[PLANAR_ROWS, :2]
     return predicted, receiver, landmark
 
 
@@ -176,14 +180,14 @@ def radio_factor(pose, kind, landmark_key, observation, covariance, station):
     def error(_factor, values, jac):
         ue, blocks = pose.evaluate(values.atVector)
         point = values.atVector(landmark_key) if landmark_key is not None else None
-        model = radio_model(kind, point, ue, station)
+        model = radio_model(kind, point, ue, station, planar=len(observation) == 3)
         if model is None:
             # A previously feasible path can become singular during relinearization.
             # Ignore it at this linearization, as in the association gate.
             if jac is not None:
                 for i, key in enumerate(keys):
-                    jac[i] = np.zeros((5, len(values.atVector(key))))
-            return np.zeros(5)
+                    jac[i] = np.zeros((len(observation), len(values.atVector(key))))
+            return np.zeros(len(observation))
         expected, receiver, landmark = model
         if jac is not None:
             for i, block in enumerate(blocks.values()):

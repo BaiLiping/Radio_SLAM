@@ -67,13 +67,18 @@ class Config:
     # Two hits add a point to iSAM2. This threshold only controls reporting.
     isam2_min_hits: int = 3
 
+    @property
+    def planar(self):
+        """Range and two azimuths, with all geometry in the horizontal plane."""
+        return len(self.measurement_std) == 3
+
     def __post_init__(self):
         for name, size in (
             ("base_station", 3),
             ("initial_mean", 5),
             ("initial_std", 5),
             ("process_std", 5),
-            ("measurement_std", 5),
+            ("measurement_std", 3 if np.shape(self.measurement_std) == (3,) else 5),
             ("prior_std", 2),
             ("initial_mass", 2),
             ("birth_mass", 2),
@@ -86,6 +91,15 @@ class Config:
             if name not in ("base_station", "initial_mean") and (value < 0).any():
                 raise ValueError(f"{name} must be nonnegative")
             object.__setattr__(self, name, tuple(value.tolist()))
+        if self.planar:
+            if (
+                self.initial_std[2]
+                or self.process_std[2]
+                or self.initial_mean[2] != self.base_station[2]
+            ):
+                raise ValueError("Planar tracking requires a fixed common height")
+            if self.clutter_box is not None:
+                raise ValueError("3D box clutter is unavailable for planar tracking")
         if type(self.particles) is not int or self.particles < 2:
             raise ValueError("Use at least two particles for SLAM")
         if type(self.initial_candidates) is not int or self.initial_candidates < 1:
@@ -145,6 +159,8 @@ class Scan:
     turn_rate: float = 0.0
     climb_rate: float = 0.0
     covariance: np.ndarray | None = None
+    lateral_speed: float = 0.0  # body frame, positive to the left
+    planar: bool = False
 
     def __post_init__(self):
         if (
@@ -154,24 +170,27 @@ class Scan:
         ):
             raise ValueError("frame_id must be a nonnegative integer")
         object.__setattr__(self, "frame_id", int(self.frame_id))
-        for name in ("time_s", "speed", "turn_rate", "climb_rate"):
+        for name in ("time_s", "speed", "turn_rate", "climb_rate", "lateral_speed"):
             value = getattr(self, name)
             if not isinstance(value, Real) or isinstance(value, bool) or not np.isfinite(value):
                 raise ValueError(f"{name} must be a finite number")
             object.__setattr__(self, name, float(value))
+        if type(self.planar) is not bool or (self.planar and self.climb_rate):
+            raise ValueError("planar must be a boolean and planar scans cannot climb")
+        n = 3 if self.planar else 5
         z = np.array(self.measurements, dtype=float, copy=True)
         if z.shape == (0,):
-            z = z.reshape(0, 5)
-        if z.ndim != 2 or z.shape[1] != 5 or not np.isfinite(z).all():
-            raise ValueError("Expected a finite (paths, 5) radio scan")
+            z = z.reshape(0, n)
+        if z.ndim != 2 or z.shape[1] != n or not np.isfinite(z).all():
+            raise ValueError(f"Expected a finite (paths, {n}) radio scan")
         z.setflags(write=False)
         object.__setattr__(self, "measurements", z)
         if self.covariance is not None:
             r = np.array(self.covariance, dtype=float, copy=True)
             if not len(z) and r.shape == (0,):
-                r = r.reshape(0, 5, 5)
-            if r.shape not in ((5, 5), (len(z), 5, 5)) or not np.isfinite(r).all():
-                raise ValueError("Expected one finite 5x5 covariance or one per path")
+                r = r.reshape(0, n, n)
+            if r.shape not in ((n, n), (len(z), n, n)) or not np.isfinite(r).all():
+                raise ValueError(f"Expected one finite {n}x{n} covariance or one per path")
             if not np.allclose(r, r.swapaxes(-1, -2), rtol=1e-10, atol=1e-12) or np.any(
                 np.linalg.eigvalsh(r) <= 0
             ):

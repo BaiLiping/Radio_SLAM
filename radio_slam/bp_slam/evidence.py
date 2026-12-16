@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from bayesian_filter.distributions import Gaussian, moments
 
-from ..shared.geometry import linearize, residual
+from ..shared.geometry import PLANAR_ROWS, linearize, residual
 from ..shared.likelihoods import gaussian_hits
 from ..shared.particles import systematic
 
@@ -84,7 +84,7 @@ def particle_evidence(config, mode, points, poses, prior, scan, noise, clutter, 
     anchor_miss = np.zeros(n)
     anchor_hit = np.zeros((n, len(scan.measurements)))
     precision = np.linalg.inv(noise)
-    normalizer = 5 * np.log(2 * np.pi) + np.linalg.slogdet(noise)[1]
+    normalizer = noise.shape[-1] * np.log(2 * np.pi) + np.linalg.slogdet(noise)[1]
     # The marginal range gate is necessary for the full Mahalanobis gate,
     # including when the measurement covariance has off-diagonal entries.
     limit = np.sqrt(config.gate * noise[..., 0, 0])
@@ -102,6 +102,8 @@ def particle_evidence(config, mode, points, poses, prior, scan, noise, clutter, 
         predicted, _, valid = linearize(
             kind, points, ue, config.base_station, derivatives=False
         )
+        if scan.planar:
+            predicted = predicted[..., PLANAR_ROWS]
         along = scan.measurements[:, 0] - predicted[..., 0, None]
         row, sample, col = np.nonzero(((pd > 0) & valid)[..., None] & (np.abs(along) <= limit))
         if not len(row):

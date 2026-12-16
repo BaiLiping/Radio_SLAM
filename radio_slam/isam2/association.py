@@ -6,6 +6,7 @@ from itertools import combinations
 import numpy as np
 from bayesian_filter.association import gaussian_logpdf
 from gtsam import DiscreteFactorGraph
+from scipy.optimize import linear_sum_assignment
 
 from ..shared.geometry import residual
 from .factors import radio_model
@@ -22,14 +23,14 @@ class Match:
 
 
 def gated_matches(config, scan, noise, unused, source, kind, ue, point, joint, weight=1.0):
-    """Compare a repeat against a miss and an unmatched path in all five channels."""
+    """Compare a repeat against a miss and an unmatched path in the observed channels."""
     pd = config.los_probability if kind == "BS" else config.detection_probability
     if not pd or not weight:
         return
     if kind == "SP" and config.scatterer_range is not None:
-        if np.linalg.norm(point - ue[:3]) > config.scatterer_range:
+        if np.linalg.norm(point - ue[: len(point)]) > config.scatterer_range:
             return
-    model = radio_model(kind, point, ue, np.asarray(config.base_station))
+    model = radio_model(kind, point, ue, np.asarray(config.base_station), planar=scan.planar)
     if model is None:
         return
     expected, receiver, landmark = model
@@ -43,7 +44,7 @@ def gated_matches(config, scan, noise, unused, source, kind, ue, point, joint, w
         yield Match(source, int(j), kind, float(gain[j]))
 
 
-def associate(edges):
+def associate(edges, *, dense=False):
     """Choose one match per source and per observed path, allowing both to be absent.
 
     The two physical models of a candidate use the same source key. At a given
@@ -56,6 +57,22 @@ def associate(edges):
             best[pair] = edge
     if not best:
         return {}
+    if dense:
+        # Without elevation many more assignments pass the gate. Solve the
+        # same MAP objective in polynomial time, with a zero-gain miss per row.
+        sources = list(dict.fromkeys(i for i, _ in best))
+        rows = list(dict.fromkeys(j for _, j in best))
+        gains = np.zeros((len(rows), len(sources) + len(rows)))
+        columns = {i: c for c, i in enumerate(sources)}
+        indices = {j: r for r, j in enumerate(rows)}
+        for (i, j), edge in best.items():
+            gains[indices[j], columns[i]] = edge.log_gain
+        rr, cc = linear_sum_assignment(gains, maximize=True)
+        return {
+            rows[r]: best[sources[c], rows[r]]
+            for r, c in zip(rr, cc, strict=True)
+            if gains[r, c] > 0
+        }
     # Use the smaller side as variables, e.g. one variable when many paths
     # compete for just the station. State zero always means unmatched.
     by_source = len({i for i, _ in best}) <= len({j for _, j in best})

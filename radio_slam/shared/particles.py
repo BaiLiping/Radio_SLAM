@@ -7,7 +7,7 @@ from bayesian_filter.distributions import systematic
 from bayesian_filter.filters import linearized_update
 from scipy.special import softmax
 
-from .geometry import linearize, residual, wrap
+from .geometry import PLANAR_ROWS, linearize, residual, wrap
 
 
 def pose_moments(poses, weights):
@@ -35,9 +35,11 @@ def guided_proposal(poses, scan, config, noise, rng, initial, tracks_by_pose=Non
     The full map likelihood still scores every selected candidate.
     """
     expected, _, valid = linearize("BS", None, poses, config.base_station)
+    if scan.planar:
+        expected = expected[..., PLANAR_ROWS]
     delta = residual(scan.measurements, expected[:, None])
     distance = np.einsum("...i,...ij,...j->...", delta, np.linalg.inv(noise), delta)
-    normalizer = 5 * np.log(2 * np.pi) + np.linalg.slogdet(noise)[1]
+    normalizer = noise.shape[-1] * np.log(2 * np.pi) + np.linalg.slogdet(noise)[1]
     direct = np.where(
         valid[:, None] & (distance <= config.gate), np.exp(-0.5 * (normalizer + distance)), 0.0
     )
@@ -81,6 +83,8 @@ def map_guide(config, poses, tracks_by_pose, scan, noise):
         rates *= config.survival_probability * config.detection_probability
         pose = poses[rows]
         values, h, valid = linearize(kind, xyz[:, None, :], pose, config.base_station)
+        if scan.planar:
+            values, h = values[..., PLANAR_ROWS], h[..., PLANAR_ROWS, :]
         if kind == "SP" and config.scatterer_range is not None:
             valid &= (
                 np.linalg.norm(xyz[:, None, :] - pose[:, :, :3], axis=-1)

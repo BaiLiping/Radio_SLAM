@@ -70,6 +70,8 @@ class RadioSLAM:
 
     def step(self, scan: Scan) -> Estimate:
         """Assimilate one complete scan, including an explicit empty scan."""
+        if scan.planar != self.config.planar:
+            raise ValueError("Scan and measurement_std disagree on planar geometry")
         initial = self.frame_id is None
         if not initial and scan.frame_id <= self.frame_id:
             raise ValueError("Frame IDs must increase strictly")
@@ -95,7 +97,9 @@ class RadioSLAM:
             poses = np.vstack((poses, extra))
             poses[:, 3] = wrap(poses[:, 3])
         if dt:
-            poses = move(poses, dt, scan.speed, scan.turn_rate, scan.climb_rate)
+            poses = move(
+                poses, dt, scan.speed, scan.turn_rate, scan.climb_rate, scan.lateral_speed
+            )
             if guided and not initial:
                 poses = np.repeat(poses, count, axis=0)
             poses += self.rng.normal(size=poses.shape) * config.process_std * np.sqrt(dt)

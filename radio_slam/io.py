@@ -30,6 +30,10 @@ def write_jsonl(path, rows):
 def scan_record(scan):
     record = asdict(scan)
     record["measurements"] = scan.measurements.tolist()
+    if not scan.planar:
+        del record["planar"]
+    if not scan.lateral_speed:
+        del record["lateral_speed"]
     if scan.covariance is None:
         del record["covariance"]
     else:

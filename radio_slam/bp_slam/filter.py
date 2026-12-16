@@ -86,9 +86,12 @@ class BPMap:
             if self.particle_map:
                 engine = self.engine
                 idx = systematic(weights, engine.rng, engine.num_particles)
-                chol = np.linalg.cholesky(covs[idx, j])
-                offset = chol @ engine.rng.normal(size=(len(idx), 3, 1))
-                clouds[label, kind] = means[idx, j] + offset[..., 0]
+                dim = 2 if self.config.planar else 3
+                chol = np.linalg.cholesky(covs[idx, j, :dim, :dim])
+                offset = chol @ engine.rng.normal(size=(len(idx), dim, 1))
+                cloud = means[idx, j].copy()
+                cloud[:, :dim] += offset[..., 0]
+                clouds[label, kind] = cloud
             parts.append((kind, mass, state))
         _, modes = _mark_mixture(parts)
         return Landmark(label, float(existence), modes)
