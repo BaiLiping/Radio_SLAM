@@ -55,7 +55,17 @@
   "frames": 45,
   "measurements": 565,
   "controls": "Exact body-frame increments from the survey. One nominal second per transition.",
-  "prior": "Known first survey pose, fixed common height and zero residual clock bias.",
+  "prior": "Known first survey pose and zero residual clock bias.",
+  "receiver_order": [
+    "x_m",
+    "y_m",
+    "yaw_rad",
+    "clock_m"
+  ],
+  "landmark_order": [
+    "x_m",
+    "y_m"
+  ],
   "measurement_order": [
     "path_length_m",
     "world_tx_azimuth_rad",

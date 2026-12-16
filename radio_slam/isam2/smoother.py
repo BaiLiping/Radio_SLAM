@@ -66,10 +66,10 @@ class ISAM2SLAM:
         self.engine = ISAM2(params)
         self.config = config
         self.station = np.asarray(config.base_station)
-        self.dim = 2 if config.planar else 3
+        self.dim = config.dimensions
         self.pose = initial_receiver(self.engine, config)
         self.priors = {
-            kind: Gaussian(self.station, np.eye(3) * std**2)
+            kind: Gaussian(self.station, np.eye(self.dim) * std**2)
             for kind, std in zip(KINDS, config.prior_std, strict=True)
         }
         self.index = 0
@@ -93,25 +93,26 @@ class ISAM2SLAM:
 
     def _edges(self, scan, noise, mean, jac, unused):
         engine = self.engine
-        pose_cov = projected_covariance(engine, jac)
+        size = len(mean)
+        pose_cov = projected_covariance(engine, jac, pose_size=size)
         args = self.config, scan, noise, unused
         yield from gated_matches(*args, 0, "BS", mean, None, pose_cov)
         for key, track in self.tracks.items():
-            joint = projected_covariance(engine, jac, {key: np.eye(self.dim)})
+            joint = projected_covariance(engine, jac, {key: np.eye(self.dim)}, pose_size=size)
             point = engine.calculateEstimateVector(key)
             yield from gated_matches(*args, key, track.kind, mean, point, joint)
         for key, hit in self.pending.items():
             first, previous = hit.pose.evaluate(engine.calculateEstimateVector)
             delta = first - hit.mean
-            delta[3] = wrap(delta[3])
+            delta[-2] = wrap(delta[-2])
             # The first and current receiver estimates are correlated. Project
             # their joint marginal through the local inverse observation fit.
-            joint = projected_covariance(engine, jac, previous)
+            joint = projected_covariance(engine, jac, previous, pose_size=size)
             for mode in hit.candidates:
                 d = mode.derivative
                 point = mode.point + d @ delta
-                cross = joint[:5, 5:] @ d.T
-                cov = mode.covariance + d @ joint[5:, 5:] @ d.T
+                cross = joint[:size, size:] @ d.T
+                cov = mode.covariance + d @ joint[size:, size:] @ d.T
                 pair = np.block([[pose_cov, cross], [cross.T, cov]])
                 yield from gated_matches(*args, key, mode.kind, mean, point, pair, mode.weight)
 
@@ -128,12 +129,10 @@ class ISAM2SLAM:
                 mode = next(m for m in first.candidates if m.kind == kind)
                 pose, _ = first.pose.evaluate(self.engine.calculateEstimateVector)
                 delta = pose - first.mean
-                delta[3] = wrap(delta[3])
+                delta[-2] = wrap(delta[-2])
                 values.insert(key, mode.point + mode.derivative @ delta)
-                prior = GaussianNoise.Covariance(
-                    self.priors[kind].covariance[: self.dim, : self.dim]
-                )
-                graph.add(PriorFactorVector(key, self.station[: self.dim], prior))
+                prior = GaussianNoise.Covariance(self.priors[kind].covariance)
+                graph.add(PriorFactorVector(key, self.station, prior))
                 # The inverse fit only initializes the point. Insert each raw
                 # observation once, including the saved first detection.
                 graph.add(
@@ -168,11 +167,9 @@ class ISAM2SLAM:
                 weight = intensity[0, j] / unused[j]
                 if weight <= self.config.existence_threshold:
                     continue
-                point = points[0, j, : self.dim]
-                cov = covariances[0, j, : self.dim, : self.dim]
-                _, receiver, landmark = radio_model(
-                    kind, point, mean, self.station, planar=scan.planar
-                )
+                point = points[0, j]
+                cov = covariances[0, j]
+                _, receiver, landmark = radio_model(kind, point, mean, self.station)
                 derivative = -cov @ landmark.T @ np.linalg.solve(noise[j], receiver)
                 candidates.append(Candidate(kind, weight, point, cov, derivative))
             if not candidates:
@@ -196,9 +193,6 @@ class ISAM2SLAM:
             if track.hits >= self.config.isam2_min_hits:
                 point = self.engine.calculateEstimateVector(key)
                 covariance = self.engine.marginalCovariance(key)
-                if self.config.planar:
-                    point = np.r_[point, self.station[2]]
-                    covariance = np.pad(covariance, ((0, 1), (0, 1)))
                 state = Gaussian(point, (covariance + covariance.T) / 2)
                 yield Landmark(track.label, 1.0, (Mode(track.kind, 1.0, state),))
 
@@ -229,7 +223,7 @@ class ISAM2SLAM:
             scan.frame_id,
             scan.time_s,
             mean.copy(),
-            projected_covariance(self.engine, jac),
+            projected_covariance(self.engine, jac, pose_size=len(mean)),
             tuple(self._landmarks()),
             isam2_association=tuple(paths),
         )

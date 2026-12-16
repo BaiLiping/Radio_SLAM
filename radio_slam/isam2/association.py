@@ -30,7 +30,7 @@ def gated_matches(config, scan, noise, unused, source, kind, ue, point, joint, w
     if kind == "SP" and config.scatterer_range is not None:
         if np.linalg.norm(point - ue[: len(point)]) > config.scatterer_range:
             return
-    model = radio_model(kind, point, ue, np.asarray(config.base_station), planar=scan.planar)
+    model = radio_model(kind, point, ue, np.asarray(config.base_station))
     if model is None:
         return
     expected, receiver, landmark = model

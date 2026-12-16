@@ -1,10 +1,9 @@
 # Radio SLAM
 
-Estimate a moving receiver's 3D position, heading and clock bias while building a
-3D map of virtual anchors and scattering points. Each scan is an unordered set
-of radio paths. The inputs are a known base station pose, an uncertain initial pose,
-motion controls and radio observations. The [60 GHz indoor experiment](#compare-the-60-ghz-indoor-survey)
-uses a planar model and a known starting pose.
+Track a receiver and map virtual anchors and scattering points from unordered
+radio paths. The [60 GHz indoor experiment](#compare-the-60-ghz-indoor-survey)
+uses **2D positions, yaw and a synchronized clock**. The synthetic lap uses
+3D geometry with elevation observations and an uncertain starting pose.
 
 The default method is [GTSAM iSAM2](docs/method.md#gtsam-isam2).
 All methods use [Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0)
@@ -15,7 +14,7 @@ and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations. This 
 
 | Filter | Package | How the map informs the receiver |
 | --- | --- | --- |
-| [`isam2`](radio_slam/isam2/smoother.py) (default) | GTSAM 4.3 | Match unlabelled paths with a discrete factor graph, then update the joint trajectory and 3D map with iSAM2. |
+| [`isam2`](radio_slam/isam2/smoother.py) (default) | GTSAM 4.3 | Match unlabelled paths and jointly update the trajectory and map. |
 | [`pmbm`](radio_slam/pmbm_slam/filter.py) | RFS_Filters | Score each receiver particle using up to `max_hypotheses` joint assignment histories (12 in the demo). |
 | [`gnn-pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Keep one highest-weight joint history per receiver particle. |
 | [`pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
@@ -48,6 +47,10 @@ The reporting threshold leaves the pose update unchanged.
 
 Both experiments use the [60 GHz Indoor Data](https://github.com/BaiLiping/60GHz_Indoor_Data) repository.
 
+The [2D path table viewer](docs/indoor/tables/index.html) compares all six
+methods using IEEE 99%, 99.9% and 99.99%, the strongest beam and the I/Q
+multipath replay. See the [five-source summary](docs/indoor/tables/summary.csv).
+
 [Download the offline comparison](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/docs/indoor/index.html)
 and open it in a browser to switch between the two experiments at any frame.
 The [experiment notes](docs/indoor.md) explain the assumptions and include a separate
@@ -65,6 +68,8 @@ With the environment above, clone the data alongside this repository if needed.
 
 ```bash
 git clone https://github.com/BaiLiping/60GHz_Indoor_Data.git ../60GHz_Indoor_Data
+radio-slam indoor --data ../60GHz_Indoor_Data --paths tables --jobs 6 \
+  --output results/indoor-tables
 radio-slam indoor --data ../60GHz_Indoor_Data --paths paired --jobs 6 \
   --output results/indoor
 ```
@@ -175,8 +180,10 @@ variances come from `measurement_std`.
 
 For a planar replay, set `planar` to true on every scan and supply only columns
 1, 2 and 4. Use three measurement standard deviations or 3 × 3 covariances.
-Set the station and receiver to a common fixed height, zero climb and zero
-vertical prior and process uncertainty. Positive `lateral_speed` means motion
+Set `base_station` to `[x, y]` and use `[x, y, heading, clock_m]` for the
+receiver mean, prior and process standard deviations. Omit climb and elevation.
+See the [2D configuration](docs/indoor/expanded/config.json).
+Positive `lateral_speed` means motion
 to the receiver's left, independent of forward `speed`.
 
 Frame IDs are nonnegative integers. IDs and timestamps increase strictly, with
@@ -200,14 +207,14 @@ for scan in read_scans("results/lap/scans.jsonl"):
 
 For a single sensor observing range and bearing, the standalone RFS library
 also has [2D and 3D nonlinear models](https://github.com/BaiLiping/RFS_Filters/blob/d3385123b78e9f7b09f10db572a28b0ef04fa35b/README.md#track-from-range-and-bearing).
-The five-channel adapter here accounts for reflections and receiver clock bias.
+The radio models here account for reflections and receiver clock bias.
 
 ## Read the results
 
 | File | Contents |
 | --- | --- |
-| `trajectory.csv` | Frame, timestamp, pose, height standard deviation, clock bias and map counts. Particle runs include ESS and resampling, BP includes iteration count, and iSAM2 includes path counts by decision. |
-| `estimates.jsonl` | Online estimate and covariance in `[x, y, z, heading, clock_m]` order, landmark labels and conditional 3D means and covariances. BP includes probabilities and iSAM2 includes hard associations. |
+| `trajectory.csv` | Frame, timestamp, pose, clock bias and map counts. Only 3D runs include height and its standard deviation. Particle runs include ESS and resampling, BP includes iteration count, and iSAM2 includes path counts by decision. |
+| `estimates.jsonl` | Online estimate and covariance in position, heading, clock order. Position and landmark means have two coordinates in 2D and three in 3D. BP includes probabilities and iSAM2 includes hard associations. |
 | `particles.npz` | Particle methods only. Pre-resampling particles, weights, log scores, proposal corrections, RFS hypothesis counts (zero for BP) and ancestor indices. An identity row indicates unchanged ancestry. |
 | `config.json` | Filter settings and random seed. |
 | `scans.jsonl`, `metrics.csv` | Demo inputs and separate truth-based scoring. Replays consume the input file directly. |

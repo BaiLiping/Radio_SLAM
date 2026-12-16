@@ -1,0 +1,31 @@
+{
+  "dataset": "https://github.com/BaiLiping/60GHz_Indoor_Data",
+  "format": "indoor_radio_paths_v2",
+  "sha256": {
+    "DATASET.json": "a85b09a9ca45e2b13fec0804525624e55279803e5cd5bb4fd0fd28127d605f16",
+    "frame_mapping.csv": "885051db326869ca764c71d70d917244ec7183e2c31ae4156922eb7c586287a7",
+    "survey.csv": "ec3a22897757911672cef8499d3b0f56fbec704496469328a5b8e00bb6ed1e50",
+    "SHA256SUMS": "481f0b477f431acfa2a9fbbffd24808ecb2040798136b945520b63dcf6512c25",
+    "path_sets/ieee-p99.9.csv": "3c803ff869846d0660de35a5ec3a8db2ae4f44e0ef6553bf892d2d60ee2b524c"
+  },
+  "paths": "ieee-p99.9",
+  "frames": 45,
+  "measurements": 362,
+  "controls": "Exact body-frame increments from the survey. One nominal second per transition.",
+  "prior": "Known first survey pose and zero residual clock bias.",
+  "receiver_order": [
+    "x_m",
+    "y_m",
+    "yaw_rad",
+    "clock_m"
+  ],
+  "landmark_order": [
+    "x_m",
+    "y_m"
+  ],
+  "measurement_order": [
+    "path_length_m",
+    "world_tx_azimuth_rad",
+    "local_rx_azimuth_rad"
+  ]
+}

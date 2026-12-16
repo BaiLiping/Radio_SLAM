@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>60 GHz indoor SLAM · Frame comparison</title>
+<title>2D indoor SLAM · 60 GHz frame comparison</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f4f6f7;color:#172e42;font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -49,7 +49,7 @@ svg text{font-size:17px}.title{gap:6px}.legend{font-size:12px}h2{font-size:16px}
 <main>
 <header>
 <div><div class="kicker">Kampusareena · Tampere University</div>
-<h1>60 GHz indoor SLAM</h1></div>
+<h1>2D indoor SLAM · 60 GHz</h1></div>
 <div><select id="pathSet" aria-label="Path selection" hidden></select>
 <p class="caption" id="info"></p></div>
 </header>
@@ -109,12 +109,14 @@ const trace=(pairs,c,dash='')=>'<polyline points="'+pairs.map(p=>p.join(',')).jo
 const frame=n=>'Frame '+String(n).padStart(3,'0');
 const selected=()=>ref.findIndex(r=>location.hash==='#frame='+r.frame_id);
 let index=selected()<0?last:selected();
-const labels={canonical:'Original paths',expanded:'Original paths + extra peaks',all:'All components, including wrapped delays'};
-$('pathSet').hidden=!paired;
+const labels={canonical:'Original paths',expanded:'Original paths + extra peaks',all:'All components, including wrapped delays',
+  'ieee-p99':'IEEE 99%', 'ieee-p99.9':'IEEE 99.9%', 'ieee-p99.99':'IEEE 99.99%',
+  'iq-strongest':'I/Q strongest beam', 'iq-peaks':'I/Q multipath replay'};
+$('pathSet').hidden=sets.length===1;
 $('pathSet').innerHTML=sets.map(k=>'<option value="'+k+'">'+labels[k]+'</option>').join('');
 function selectSet(k){
   run=data.runs[k]; ref=run.reference; series=tracks[k];
-  $('info').textContent=(paired?'':labels[k]+' · ')+ref.length+' positions  ·  '+ref.reduce((s,r)=>s+r.paths,0).toLocaleString('en-US')+' observations  ·  Seed '+data.seed;
+  $('info').textContent=(sets.length>1?'':labels[k]+' · ')+ref.length+' positions  ·  '+ref.reduce((s,r)=>s+r.paths,0).toLocaleString('en-US')+' observations  ·  Seed '+data.seed;
   draw(index);
 }
 $('setup').textContent='Planar range and azimuth tracking. Each transition uses one nominal second. Process noise per step is '+data.sigma[0]+' m per axis and '+data.sigma[1]+'° in yaw. We assume zero residual clock bias. Particle methods use '+data.particles+' receiver samples. BP-PF uses '+data.bp_landmark_particles+' samples per landmark type.';

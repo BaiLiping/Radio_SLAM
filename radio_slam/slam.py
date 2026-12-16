@@ -9,7 +9,7 @@ from .shared.particles import guided_proposal, initial_selection, pose_moments, 
 
 
 class RadioSLAM:
-    """Estimate UE position, yaw, clock bias and a static 3D landmark map.
+    """Estimate UE position, yaw, clock bias and a static landmark map.
 
     The initial prior has its own timestamp. A scan there is an update only.
     All later motion is integrated using elapsed seconds, never frame counts.
@@ -37,9 +37,11 @@ class RadioSLAM:
             return
         self.rng = np.random.default_rng(seed)
         self.particles = self.rng.normal(
-            config.initial_mean, config.initial_std, (config.particles, 5)
+            config.initial_mean,
+            config.initial_std,
+            (config.particles, len(config.initial_mean)),
         )
-        self.particles[:, 3] = wrap(self.particles[:, 3])
+        self.particles[:, -2] = wrap(self.particles[:, -2])
         self.log_weights = np.full(config.particles, -np.log(config.particles))
         self.bp_map = None
         if config.filter_name in BP_FILTERS:
@@ -93,9 +95,11 @@ class RadioSLAM:
         )
         if guided and initial:
             n_extra = (config.initial_candidates - 1) * config.particles
-            extra = self.rng.normal(config.initial_mean, config.initial_std, (n_extra, 5))
+            extra = self.rng.normal(
+                config.initial_mean, config.initial_std, (n_extra, len(config.initial_mean))
+            )
             poses = np.vstack((poses, extra))
-            poses[:, 3] = wrap(poses[:, 3])
+            poses[:, -2] = wrap(poses[:, -2])
         if dt:
             poses = move(
                 poses, dt, scan.speed, scan.turn_rate, scan.climb_rate, scan.lateral_speed
@@ -103,7 +107,7 @@ class RadioSLAM:
             if guided and not initial:
                 poses = np.repeat(poses, count, axis=0)
             poses += self.rng.normal(size=poses.shape) * config.process_std * np.sqrt(dt)
-            poses[:, 3] = wrap(poses[:, 3])
+            poses[:, -2] = wrap(poses[:, -2])
 
         correction = np.zeros(config.particles)
         # BP can integrate the entire initial prior before selecting the UE

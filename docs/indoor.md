@@ -1,9 +1,9 @@
-# Indoor radio SLAM at 60 GHz
+# 2D indoor radio SLAM at 60 GHz
 
 [Download the offline frame viewer](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/docs/indoor/index.html) · [Per-frame errors and changes](indoor/peak-impact.csv) · [Summary](indoor/summary.csv)
 
 This experiment runs all six estimators on the same recorded observations at
-45 stationary receiver positions in Kampusareena. The [data revision](https://github.com/BaiLiping/60GHz_Indoor_Data/tree/72e96850b1af6e47e73dfd5adc7ba3452483f1d0)
+45 stationary receiver positions in Kampusareena. The [data revision](https://github.com/BaiLiping/60GHz_Indoor_Data/tree/3678d1a81b6e1bfe9cebdfd8a33098f647cd3bfc)
 contains 565 original representative paths and 1,171 additional candidate peaks.
 The paired experiment uses the original paths once on their own and once with
 the extra peaks added. All 540 estimates are online outputs from the corresponding
@@ -15,6 +15,26 @@ The [original run](indoor/canonical/) and [expanded run](indoor/expanded/)
 each include the input hashes, replay scans, survey reference, configuration
 and per-frame results. The [all-component stress test](indoor/components/)
 has its own configuration and results.
+
+## IEEE and I/Q measurements
+
+The [2D table viewer](indoor/tables/index.html) opens on IEEE 99.9%.
+Use the source selector to compare the same frame across the five
+[path tables](https://github.com/BaiLiping/60GHz_Indoor_Data/tree/3678d1a81b6e1bfe9cebdfd8a33098f647cd3bfc/path_sets).
+The [summary](indoor/tables/summary.csv) contains one row per source and method.
+
+```bash
+radio-slam indoor --data ../60GHz_Indoor_Data --paths tables --jobs 6 \
+  --output results/indoor-tables
+```
+
+For a single source, replace `tables` with `ieee-p99`, `ieee-p99.9`,
+`ieee-p99.99`, `iq-strongest` or `iq-peaks`. The loader checks the table
+checksum, joins by frame and position, and converts the local azimuths from
+degrees to radians. Powers and correspondence IDs stay outside the filter.
+The strongest beam supplies just one coarse measurement per position and
+can be a reflection. The independent I/Q multipath replay is distinct from
+the published IEEE tables.
 
 ## Reproduce the comparison
 
@@ -67,10 +87,11 @@ the files it consumed in `inputs.json`.
   rotated by the surveyed transmitter yaw (−90°), and local arrival azimuth.
   Both angles are wrapped in radians. All methods use a three-channel likelihood
   with assumed standard deviations of 0.30 m, 5° and 5°. No elevation values
-  are supplied. Height is fixed to a common plane and the shared-clock model
-  assumes zero residual clock bias.
-- Landmark births are fitted in two dimensions. The common output format
-  embeds them in xyz with zero height variance. For planar data, iSAM2 uses
+  are supplied. The receiver state is `[x, y, yaw, clock_m]` with the clock
+  fixed to zero. The known transmitter and every landmark have two coordinates.
+- Landmark births, map priors, associations and updates operate in XY.
+  Landmark covariance matrices are 2 × 2. Receiver covariances are 4 × 4
+  with zero clock variance. For planar data, iSAM2 uses
   QR factorization and a rectangular assignment with unmatched options to
   maximize the gated one-to-one log gain. This keeps assignment tractable
   when many candidates pass the gate. The default 3D demo keeps its discrete
@@ -101,15 +122,18 @@ radio-slam indoor --data ../60GHz_Indoor_Data --paths all --jobs 6 \
 The paired results use one survey, seed 123, 64 receiver particles for the
 five particle methods and 128 samples per landmark type for BP-PF. The table
 reports RMSE over all frames, with yaw differences wrapped before scoring.
+Older indoor replay files with a common, fixed height can still be read.
+Removing the height coordinate changes the sequence of particle draws at
+a given seed. The BP-PF smoothing kernel also uses two spatial dimensions.
 
 | Method | Original XY (m) | Expanded XY (m) | Original yaw (°) | Expanded yaw (°) |
 | --- | ---: | ---: | ---: | ---: |
 | iSAM2 | 0.246 | 0.220 | 2.48 | 2.30 |
-| PMBM | 0.212 | 0.226 | 1.06 | 1.72 |
-| GNN-PMB | 0.195 | 0.271 | 1.01 | 1.55 |
-| PMB | 0.247 | 0.304 | 0.88 | 2.06 |
-| BP-EKF | 0.174 | 0.230 | 1.01 | 1.88 |
-| BP-PF | 0.183 | 0.242 | 0.96 | 1.94 |
+| PMBM | 0.293 | 0.272 | 0.96 | 2.03 |
+| GNN-PMB | 0.219 | 0.270 | 0.95 | 1.63 |
+| PMB | 0.279 | 0.242 | 0.98 | 2.06 |
+| BP-EKF | 0.191 | 0.285 | 1.00 | 2.17 |
+| BP-PF | 0.171 | 0.298 | 0.96 | 2.40 |
 
 `peak-impact.csv` pairs methods by source frame and reports expanded minus
 original error. Each of `canonical/` and `expanded/` contains the following files.

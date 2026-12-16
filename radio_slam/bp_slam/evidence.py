@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from bayesian_filter.distributions import Gaussian, moments
 
-from ..shared.geometry import PLANAR_ROWS, linearize, residual
+from ..shared.geometry import linearize, residual
 from ..shared.likelihoods import gaussian_hits
 from ..shared.particles import systematic
 
@@ -26,13 +26,16 @@ def gaussian_evidence(config, mode, poses, prior, scan, noise, clutter):
     pd = config.los_probability if mode.kind == "BS" else config.detection_probability
     detect = np.full(len(poses), pd, dtype=float)
     if mode.kind == "SP" and config.scatterer_range is not None:
-        detect[np.linalg.norm(state.mean - poses[:, :3], axis=1) > config.scatterer_range] = 0
+        detect[
+            np.linalg.norm(state.mean - poses[:, : config.dimensions], axis=1)
+            > config.scatterer_range
+        ] = 0
     miss = 1 - detect
     hit = np.zeros_like(clutter)
     rows, cols, density, means, covs = gaussian_hits(
         mode.kind,
-        np.broadcast_to(state.mean, (len(poses), 3)),
-        np.broadcast_to(state.covariance, (len(poses), 3, 3)),
+        np.broadcast_to(state.mean, (len(poses), config.dimensions)),
+        np.broadcast_to(state.covariance, (len(poses), config.dimensions, config.dimensions)),
         poses,
         scan,
         config.base_station,
@@ -63,7 +66,8 @@ def _resample_cloud(points, weights, state, rng):
     indices = systematic(weights, rng)
     # Shrink before adding a Gaussian kernel so repeated resampling does not
     # artificially inflate the landmark covariance. Eigenvalues can be zero.
-    bandwidth = (4 / (5 * len(points))) ** (1 / 7)
+    dim = points.shape[1]
+    bandwidth = (4 / ((dim + 2) * len(points))) ** (1 / (dim + 4))
     values, vectors = np.linalg.eigh(state.covariance)
     root = vectors * np.sqrt(np.maximum(values, 0.0))
     shrunk = (points[indices] - state.mean) * np.sqrt(1 - bandwidth**2)
@@ -94,7 +98,10 @@ def particle_evidence(config, mode, points, poses, prior, scan, noise, clutter, 
         ue = poses[part, None]
         pd = np.full((len(ue), n), config.detection_probability, dtype=float)
         if kind == "SP" and config.scatterer_range is not None:
-            pd[np.linalg.norm(points - ue[..., :3], axis=-1) > config.scatterer_range] = 0
+            pd[
+                np.linalg.norm(points - ue[..., : config.dimensions], axis=-1)
+                > config.scatterer_range
+            ] = 0
         miss[part] = 1 - pd.mean(axis=1)
         anchor_miss += prior[part] @ (1 - pd)
         if not len(scan.measurements) or not pd.any():
@@ -102,8 +109,6 @@ def particle_evidence(config, mode, points, poses, prior, scan, noise, clutter, 
         predicted, _, valid = linearize(
             kind, points, ue, config.base_station, derivatives=False
         )
-        if scan.planar:
-            predicted = predicted[..., PLANAR_ROWS]
         along = scan.measurements[:, 0] - predicted[..., 0, None]
         row, sample, col = np.nonzero(((pd > 0) & valid)[..., None] & (np.abs(along) <= limit))
         if not len(row):

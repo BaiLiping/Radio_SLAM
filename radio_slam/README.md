@@ -8,7 +8,7 @@ these implementations.
 | --- | --- | --- | --- |
 | [BP SLAM](bp_slam/) | `bp-ekf`, `bp-pf` | [`BPMap.update`](bp_slam/filter.py) | One shared map and one belief propagation graph per scan. |
 | [PMBM SLAM and variants](pmbm_slam/) | `pmbm`, `gnn-pmb`, `pmb` | [`ConditionalMapFilter.update`](pmbm_slam/filter.py) | A separate map for each receiver particle. |
-| [GTSAM iSAM2](isam2/) | `isam2` (default) | [`ISAM2SLAM.step`](isam2/smoother.py) | A joint graph of the receiver trajectory and 3D landmarks. |
+| [GTSAM iSAM2](isam2/) | `isam2` (default) | [`ISAM2SLAM.step`](isam2/smoother.py) | A joint graph of the receiver trajectory and 2D or 3D landmarks. |
 
 ## Follow the update
 

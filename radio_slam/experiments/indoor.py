@@ -12,7 +12,8 @@ import numpy as np
 from ..model import Config, Scan
 from ..shared.geometry import wrap
 
-PATH_SETS = ("canonical", "expanded", "all")
+PATH_TABLES = ("ieee-p99.9", "ieee-p99", "ieee-p99.99", "iq-strongest", "iq-peaks")
+PATH_SETS = ("canonical", "expanded", "all", *PATH_TABLES)
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ class IndoorData:
     scans: tuple[Scan, ...]
     positions: tuple[int, ...]
     survey: np.ndarray  # x, y, antenna yaw, in scan order
-    station: tuple[float, float, float]
+    station: tuple[float, float]
     inputs: dict[str, str]
     format: str
 
@@ -57,9 +58,35 @@ def _paths(payload, name, tx_yaw, index_key, n, peaks, *, all_rows):
         chosen = np.arange(n)
     if np.any(lengths[chosen] <= 0):
         raise ValueError(f"Nonpositive path length in {name}")
+    return _observations(lengths[chosen], tx[chosen], rx[chosen], tx_yaw)
+
+
+def _observations(lengths, tx, rx, tx_yaw):
     # Only the transmitter is world-aligned in RadioSLAM. The receiver
     # bearing stays antenna-relative, including arrivals from the rear.
-    return np.column_stack((lengths[chosen], wrap(tx[chosen] + tx_yaw), wrap(rx[chosen])))
+    return np.column_stack((lengths, wrap(tx + tx_yaw), wrap(rx)))
+
+
+def _table_scans(rows, frames):
+    """Join released paths by frame and position. Never pass match IDs to SLAM."""
+    grouped = {(int(f["frame_index"]), int(f["position"])): {} for f in frames}
+    for row in rows:
+        key = int(row["frame_index"]), int(row["position"])
+        index = int(row["row"])
+        if key not in grouped or index in grouped[key]:
+            raise ValueError(f"Unknown position or duplicate path at frame {key[0]}")
+        length = float(row["path_length_m"])
+        if not np.isfinite(length) or length <= 0:
+            raise ValueError(f"Invalid path length at frame {key[0]}")
+        grouped[key][index] = length, float(row["tx_azimuth_deg"]), float(row["rx_azimuth_deg"])
+    result = {}
+    for key, group in grouped.items():
+        if not group or sorted(group) != list(range(len(group))):
+            raise ValueError(f"Missing path rows at frame {key[0]}")
+        values = np.array([group[j] for j in range(len(group))])
+        values[:, 1:] = np.deg2rad(values[:, 1:])
+        result[key] = values
+    return result
 
 
 def load_indoor(root, *, paths="canonical"):
@@ -76,12 +103,14 @@ def _read_release(root, paths):
     root = Path(root).resolve()
     inputs = {}
 
-    def read(name):
+    def read(name, expected=None):
         path = (root / name).resolve()
         if not path.is_relative_to(root):
             raise ValueError(f"Dataset path outside {root}")
         payload = path.read_bytes()
         inputs[name] = hashlib.sha256(payload).hexdigest()
+        if expected is not None and inputs[name] != expected:
+            raise ValueError(f"Parameter SHA-256 mismatch in {name}")
         return payload
 
     def table(name):
@@ -101,6 +130,21 @@ def _read_release(root, paths):
     by_frame = {int(r["frame_index"]): r for r in survey}
     if not frames or not len(frames) == len(survey) == len(by_frame) == meta["frame_count"]:
         raise ValueError("Inconsistent frame counts in dataset, mapping and survey")
+    tables = None
+    if paths in PATH_TABLES:
+        filename = f"path_sets/{paths}.csv"
+        checksums = {
+            name: sha
+            for sha, name in (
+                line.split(maxsplit=1)
+                for line in read("SHA256SUMS").decode().splitlines()
+                if line.strip()
+            )
+        }
+        records = table(filename)
+        if inputs[filename] != checksums.get(filename):
+            raise ValueError(f"Path table SHA-256 mismatch in {filename}")
+        tables = _table_scans(records, frames)
     scans, poses, positions = [], [], []
     for i, row in enumerate(frames):
         frame, position = int(row["frame_index"]), int(row["position"])
@@ -119,39 +163,45 @@ def _read_release(root, paths):
             station = tx
         elif tx != station:
             raise ValueError("Expected a single fixed transmitter pose")
-        sources = [
-            (
-                row["parameters_path"],
-                row["parameters_sha256"],
-                "canonical_measurement_row",
-                int(row["raw_component_count"]),
-                int(row["measurement_count"]),
-            )
-        ]
-        if version == "indoor_radio_paths_v2" and paths != "canonical":
-            sources.append(
-                (
-                    row["additional_file"],
-                    row["additional_sha256"],
-                    "additional_path_row",
-                    int(row["additional_rows"]),
-                    int(row["additional_paths"]),
-                )
-            )
-        blocks = []
-        for name, digest, key, count, peaks in sources:
-            data = read(name)
-            if inputs[name] != digest:
-                raise ValueError(f"Parameter SHA-256 mismatch in {name}")
-            blocks.append(_paths(data, name, tx[2], key, count, peaks, all_rows=paths == "all"))
-        z = np.concatenate(blocks)
+        if tables is not None:
+            lengths, departure, arrival = tables[frame, position].T
+            z = _observations(lengths, departure, arrival, tx[2])
+        else:
+            z = _frame_scans(row, tx[2], paths, version, read)
         speed, lateral, turn = _controls(poses[-1], pose) if i else (0.0, 0.0, 0.0)
         scans.append(Scan(frame, float(i), z, speed, turn, lateral_speed=lateral, planar=True))
         poses.append(pose)
         positions.append(position)
     return IndoorData(
-        tuple(scans), tuple(positions), np.array(poses), (*station[:2], 0.0), inputs, version
+        tuple(scans), tuple(positions), np.array(poses), station[:2], inputs, version
     )
+
+
+def _frame_scans(row, tx_yaw, paths, version, read):
+    sources = [
+        (
+            row["parameters_path"],
+            row["parameters_sha256"],
+            "canonical_measurement_row",
+            int(row["raw_component_count"]),
+            int(row["measurement_count"]),
+        )
+    ]
+    if version == "indoor_radio_paths_v2" and paths != "canonical":
+        sources.append(
+            (
+                row["additional_file"],
+                row["additional_sha256"],
+                "additional_path_row",
+                int(row["additional_rows"]),
+                int(row["additional_paths"]),
+            )
+        )
+    blocks = []
+    for name, digest, key, count, peaks in sources:
+        data = read(name, digest)
+        blocks.append(_paths(data, name, tx_yaw, key, count, peaks, all_rows=paths == "all"))
+    return np.concatenate(blocks)
 
 
 def indoor_config(data, *, particles=64, position_std=0.05, yaw_std_deg=1.0, **options):
@@ -159,9 +209,9 @@ def indoor_config(data, *, particles=64, position_std=0.05, yaw_std_deg=1.0, **o
     x, y, yaw = data.survey[0]
     return Config(
         base_station=data.station,
-        initial_mean=(x, y, 0.0, yaw, 0.0),
-        initial_std=(0.0,) * 5,
-        process_std=(position_std, position_std, 0.0, np.deg2rad(yaw_std_deg), 0.0),
+        initial_mean=(x, y, yaw, 0.0),
+        initial_std=(0.0,) * 4,
+        process_std=(position_std, position_std, np.deg2rad(yaw_std_deg), 0.0),
         measurement_std=(0.3, np.deg2rad(5.0), np.deg2rad(5.0)),
         particles=particles,
         # Indoor VA/SP priors in metres. Diffuse clutter competes with new

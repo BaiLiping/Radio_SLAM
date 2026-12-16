@@ -30,7 +30,9 @@ def write_jsonl(path, rows):
 def scan_record(scan):
     record = asdict(scan)
     record["measurements"] = scan.measurements.tolist()
-    if not scan.planar:
+    if scan.planar:
+        del record["climb_rate"]
+    else:
         del record["planar"]
     if not scan.lateral_speed:
         del record["lateral_speed"]
@@ -49,7 +51,27 @@ def read_config(path):
     if type(seed) is not int or seed < 0:
         raise ValueError("filter_seed must be a nonnegative integer")
     try:
-        return Config(**data["config"]), seed
+        settings = data["config"]
+        # Older indoor replays stored a common, deterministic height in the
+        # 3D container. Remove just that coordinate, never a free state.
+        if (
+            isinstance(settings, dict)
+            and np.shape(settings.get("measurement_std")) == (3,)
+            and np.shape(settings.get("base_station")) == (3,)
+            and all(
+                np.shape(settings.get(k)) == (5,)
+                for k in ("initial_mean", "initial_std", "process_std")
+            )
+        ):
+            if (
+                settings["initial_mean"][2] != settings["base_station"][2]
+                or settings["initial_std"][2]
+                or settings["process_std"][2]
+            ):
+                raise ValueError("Legacy planar replays require a fixed common height")
+            for key in ("base_station", "initial_mean", "initial_std", "process_std"):
+                del settings[key][2]
+        return Config(**settings), seed
     except (ValueError, TypeError) as error:
         raise ValueError(f"Invalid filter config in {path} ({error})") from error
 
@@ -122,10 +144,13 @@ def save_results(output, config, seed, estimates):
                 time_s=e.time_s,
                 x_m=e.mean[0],
                 y_m=e.mean[1],
-                z_m=e.mean[2],
-                height_std_m=np.sqrt(e.covariance[2, 2]),
-                heading_rad=e.mean[3],
-                clock_m=e.mean[4],
+                **(
+                    {}
+                    if config.planar
+                    else dict(z_m=e.mean[2], height_std_m=np.sqrt(e.covariance[2, 2]))
+                ),
+                heading_rad=e.mean[-2],
+                clock_m=e.mean[-1],
                 va=sum(t.best.kind == "VA" for t in e.landmarks),
                 sp=sum(t.best.kind == "SP" for t in e.landmarks),
                 effective_particles=e.effective_particles,

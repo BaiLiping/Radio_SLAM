@@ -43,7 +43,7 @@ def bethe_log_evidence(misses, hits, new_weights, existing, unused):
 
 
 def _marked_tomb(engine, choices, existing, newborn, unused, threshold):
-    """Use PMB.tomb to match xyz moments separately for each physical type.
+    """Use PMB.tomb to match position moments separately for each physical type.
 
     Split the *posterior* mass of an association by kind after BP. A path
     therefore competes once, even if it admits two interpretations. TOMB

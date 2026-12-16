@@ -7,16 +7,16 @@ from bayesian_filter.distributions import systematic
 from bayesian_filter.filters import linearized_update
 from scipy.special import softmax
 
-from .geometry import PLANAR_ROWS, linearize, residual, wrap
+from .geometry import linearize, residual, wrap
 
 
 def pose_moments(poses, weights):
     """Posterior mean and full covariance with circular yaw residuals."""
     mean = weights @ poses
-    yaw = poses[:, 3]
-    mean[3] = np.arctan2(weights @ np.sin(yaw), weights @ np.cos(yaw))
+    yaw = poses[:, -2]
+    mean[-2] = np.arctan2(weights @ np.sin(yaw), weights @ np.cos(yaw))
     delta = poses - mean
-    delta[:, 3] = wrap(delta[:, 3])
+    delta[:, -2] = wrap(delta[:, -2])
     return mean, delta.T @ (weights[:, None] * delta)
 
 
@@ -35,8 +35,6 @@ def guided_proposal(poses, scan, config, noise, rng, initial, tracks_by_pose=Non
     The full map likelihood still scores every selected candidate.
     """
     expected, _, valid = linearize("BS", None, poses, config.base_station)
-    if scan.planar:
-        expected = expected[..., PLANAR_ROWS]
     delta = residual(scan.measurements, expected[:, None])
     distance = np.einsum("...i,...ij,...j->...", delta, np.linalg.inv(noise), delta)
     normalizer = noise.shape[-1] * np.log(2 * np.pi) + np.linalg.slogdet(noise)[1]
@@ -73,21 +71,19 @@ def map_guide(config, poses, tracks_by_pose, scan, noise):
         for track in tracks:
             if track.label is not None and track.existence > 0.5:
                 groups[track.best.kind].append((i, track))
-    poses = poses.reshape(len(tracks_by_pose), -1, 5)
+    poses = poses.reshape(len(tracks_by_pose), -1, poses.shape[-1])
     guide = np.zeros(poses.shape[:2])
     for kind, group in groups.items():
         rows = [i for i, _ in group]
-        xyz = np.stack([t.best.state.mean for _, t in group])
+        points = np.stack([t.best.state.mean for _, t in group])
         cov = np.stack([t.best.state.covariance for _, t in group])
         rates = np.array([t.existence * t.best.probability for _, t in group])[:, None]
         rates *= config.survival_probability * config.detection_probability
         pose = poses[rows]
-        values, h, valid = linearize(kind, xyz[:, None, :], pose, config.base_station)
-        if scan.planar:
-            values, h = values[..., PLANAR_ROWS], h[..., PLANAR_ROWS, :]
+        values, h, valid = linearize(kind, points[:, None, :], pose, config.base_station)
         if kind == "SP" and config.scatterer_range is not None:
             valid &= (
-                np.linalg.norm(xyz[:, None, :] - pose[:, :, :3], axis=-1)
+                np.linalg.norm(points[:, None, :] - pose[:, :, : config.dimensions], axis=-1)
                 <= config.scatterer_range
             )
         delta = residual(scan.measurements, values[:, :, None])

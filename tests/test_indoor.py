@@ -3,7 +3,7 @@
 import csv
 import hashlib
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import numpy as np
 import pytest
@@ -14,7 +14,7 @@ from radio_slam import FILTERS, RadioSLAM, Scan, available_filters
 from radio_slam.__main__ import main
 from radio_slam.experiments.indoor import indoor_config, load_indoor
 from radio_slam.io import read_config, read_scans, scan_record, write_csv, write_json
-from radio_slam.shared.geometry import PLANAR_ROWS, measurement, move, residual
+from radio_slam.shared.geometry import measurement, move, residual
 from radio_slam.shared.likelihoods import _fit_birth, gaussian_hits
 
 
@@ -72,7 +72,7 @@ def indoor(tmp_path):
 
 def test_canonical_rows_and_control_only_motion(indoor):
     data = load_indoor(indoor)
-    assert data.positions == (1, 2, 3) and data.station == (3, 4, 0)
+    assert data.positions == (1, 2, 3) and data.station == (3, 4)
     assert [s.time_s for s in data.scans] == [0, 1, 2]
     first, side, turn = data.scans
     assert first.speed == first.lateral_speed == first.turn_rate == 0
@@ -85,7 +85,7 @@ def test_canonical_rows_and_control_only_motion(indoor):
     state = np.array(indoor_config(data).initial_mean)
     for scan, pose in zip(data.scans, data.survey, strict=True):
         state = move(state, 1, scan.speed, scan.turn_rate, scan.climb_rate, scan.lateral_speed)
-        np.testing.assert_allclose(state[[0, 1, 3]], pose, atol=1e-14)
+        np.testing.assert_allclose(state[:3], pose, atol=1e-14)
         recovered = Scan(**scan_record(scan))
         np.testing.assert_array_equal(recovered.measurements, scan.measurements)
         assert recovered.lateral_speed == scan.lateral_speed
@@ -107,20 +107,20 @@ def test_parameter_hash_and_survey_join(indoor):
 
 def test_planar_uses_three_channels_only(indoor):
     cfg = indoor_config(load_indoor(indoor), filter_name="pmb")
-    with pytest.raises(ValueError, match="common height"):
+    with pytest.raises(ValueError, match="process_std"):
         replace(cfg, process_std=(0.1,) * 5)
     with pytest.raises(ValueError, match="planar geometry"):
         RadioSLAM(cfg).step(Scan(0, 0, []))
     wrapped = residual([1, np.pi - 0.1, -np.pi + 0.1], [1, -np.pi + 0.1, np.pi - 0.1])
     np.testing.assert_allclose(wrapped, [0, -0.2, 0.2])
     ue = np.array(cfg.initial_mean)
-    z = measurement("BS", None, ue, cfg.base_station)[PLANAR_ROWS]
+    z = measurement("BS", None, ue, cfg.base_station)
     noise = np.diag(np.square(cfg.measurement_std))
     scan = Scan(0, 0, [z, z], covariance=[noise, 2 * noise], planar=True)
     _, cols, density, *_ = gaussian_hits(
         "BS",
-        np.zeros((1, 3)),
-        np.zeros((1, 3, 3)),
+        np.zeros((1, 2)),
+        np.zeros((1, 2, 2)),
         ue[None],
         scan,
         cfg.base_station,
@@ -130,12 +130,12 @@ def test_planar_uses_three_channels_only(indoor):
     assert list(cols) == [0, 1]
     expected = [multivariate_normal.pdf(np.zeros(3), cov=r) for r in scan.covariance]
     np.testing.assert_allclose(density, expected)
-    sp = np.array([1.0, -3.0, 0.0])
-    prior = Gaussian(np.array(cfg.base_station), np.eye(3) * 100)
-    z = measurement("SP", sp, ue, cfg.base_station)[PLANAR_ROWS]
+    sp = np.array([1.0, -3.0])
+    prior = Gaussian(np.array(cfg.base_station), np.eye(2) * 100)
+    z = measurement("SP", sp, ue, cfg.base_station)
     _, point, cov, _ = _fit_birth("SP", prior, ue[None], z[None], cfg.base_station, noise)
     assert np.linalg.norm(point[0, 0] - sp) < 0.05
-    assert not cov[..., 2, :].any() and not cov[..., :, 2].any()
+    assert cov.shape == (1, 1, 2, 2) and np.linalg.eigvalsh(cov).min() > 0
 
 
 @pytest.mark.parametrize("name", available_filters())
@@ -149,8 +149,8 @@ def test_repeated_planar_landmark_and_lateral_controls(indoor, name):
     for i in range(4):
         ue = move(ue, 1, 0, 0, 0, -0.3 if i else 0.0)
         obs = [
-            measurement(k, p, ue, cfg.base_station)[PLANAR_ROWS]
-            for k, p in [("BS", None), ("SP", np.array([1.0, -3.0, 0.0]))]
+            measurement(k, p, ue, cfg.base_station)
+            for k, p in [("BS", None), ("SP", np.array([1.0, -3.0]))]
         ]
         estimates.append(
             solver.step(Scan(i, i, obs, lateral_speed=-0.3 if i else 0.0, planar=True))
@@ -158,9 +158,13 @@ def test_repeated_planar_landmark_and_lateral_controls(indoor, name):
     assert np.linalg.norm(estimates[-1].mean[:2] - ue[:2]) < 0.25
     assert estimates[-1].landmarks
     for e in estimates:
-        assert e.mean[2] == e.mean[4] == 0
+        assert e.mean.shape == (4,) and e.mean[-1] == 0
+        assert e.covariance.shape == (4, 4)
+        if e.particles is not None:
+            assert e.particles.shape == (10, 4)
         for t in e.landmarks:
-            assert t.best.state.mean[2] == 0 and t.best.state.covariance[2, 2] == 0
+            assert t.best.state.mean.shape == (2,)
+            assert t.best.state.covariance.shape == (2, 2)
 
 
 def test_indoor_cli_and_replay(indoor, tmp_path):
@@ -192,8 +196,11 @@ def test_indoor_cli_and_replay(indoor, tmp_path):
     for method in FILTERS:
         config, seed = read_config(out / method / "config.json")
         assert seed == 91 and config.filter_name == method
-        assert config.initial_std == (0.0,) * 5
-        assert config.process_std == (0.05, 0.05, 0, np.deg2rad(1), 0)
+        assert config.initial_std == (0.0,) * 4
+        assert config.process_std == (0.05, 0.05, np.deg2rad(1), 0)
+        header = (out / method / "trajectory.csv").read_text().splitlines()[0].split(",")
+        assert "z_m" not in header and "height_std_m" not in header
+        assert "heading_rad" in header and "clock_m" in header
         replay = RadioSLAM(config, seed=seed)
         expected = [
             json.loads(line)["mean"]
@@ -288,3 +295,144 @@ def test_expanded_inputs_and_paired_comparison(indoor, tmp_path):
     (indoor / "extra_1.npz").write_bytes(b"truncated")
     with pytest.raises(ValueError, match="SHA-256"):
         load_indoor(indoor, paths="expanded")
+
+
+def test_legacy_planar_config_removes_only_fixed_height(indoor):
+    cfg = indoor_config(load_indoor(indoor))
+    settings = asdict(cfg)
+    for k in ("base_station", "initial_mean", "initial_std", "process_std"):
+        values = list(settings[k])
+        values.insert(2, 1.65 if k in ("base_station", "initial_mean") else 0.0)
+        settings[k] = values
+    path = indoor / "legacy.json"
+    write_json(path, dict(config=settings, filter_seed=7))
+    assert read_config(path) == (cfg, 7)
+    settings["initial_std"][2] = 0.1
+    write_json(path, dict(config=settings, filter_seed=7))
+    with pytest.raises(ValueError, match="fixed common height"):
+        read_config(path)
+
+
+@pytest.mark.parametrize(
+    "name", ["ieee-p99", "ieee-p99.9", "ieee-p99.99", "iq-strongest", "iq-peaks"]
+)
+def test_path_table_angles_and_identity(indoor, name):
+    path = indoor / "path_sets" / f"{name}.csv"
+    path.parent.mkdir()
+    rows = [
+        dict(
+            frame_index=i,
+            position=i + 1,
+            row=0,
+            tx_azimuth_deg=20.0,
+            rx_azimuth_deg=-215.0,
+            path_length_m=6.0 + i,
+            ieee_p999_index=42,
+        )
+        for i in [2, 0, 1]
+    ]
+
+    def save():
+        write_csv(path, rows)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        (indoor / "SHA256SUMS").write_text(f"{digest}  path_sets/{name}.csv\n")
+
+    save()
+    data = load_indoor(indoor, paths=name)
+    for i, scan in enumerate(data.scans):
+        assert scan.planar
+        np.testing.assert_allclose(
+            scan.measurements, [[6.0 + i, np.deg2rad(-70), np.deg2rad(145)]]
+        )
+    with path.open("a") as f:
+        f.write("changed")
+    with pytest.raises(ValueError, match="SHA-256"):
+        load_indoor(indoor, paths=name)
+    rows.pop()
+    save()
+    with pytest.raises(ValueError, match="Missing path rows"):
+        load_indoor(indoor, paths=name)
+    rows.append(rows[0])
+    save()
+    with pytest.raises(ValueError, match="duplicate path"):
+        load_indoor(indoor, paths=name)
+
+
+@pytest.mark.parametrize("kind,point", [("BS", None), ("SP", [3.0, -4.0]), ("VA", [6.0, -7.0])])
+def test_native_planar_radio_jacobians(kind, point):
+    pytest.importorskip("gtsam")
+    from radio_slam.isam2.factors import radio_model
+    from radio_slam.shared.geometry import inverse
+
+    bs = np.array([0.0, 0.0])
+    ue = np.array([1.0, 1.0, 0.3, 1.2])
+    if point is not None:
+        point = np.array(point)
+    z, receiver, landmark = radio_model(kind, point, ue, bs)
+    assert z.shape == (3,) and receiver.shape == (3, 4) and landmark.shape == (3, 2)
+    for k, delta in enumerate(np.eye(4) * 1e-5):
+        d = residual(
+            measurement(kind, point, ue + delta, bs), measurement(kind, point, ue - delta, bs)
+        )
+        np.testing.assert_allclose(receiver[:, k], d / 2e-5, atol=1e-8)
+    if point is not None:
+        xy, valid = inverse(kind, z, ue, bs)
+        assert valid
+        np.testing.assert_allclose(xy, point)
+        for k, delta in enumerate(np.eye(2) * 1e-5):
+            d = residual(
+                measurement(kind, point + delta, ue, bs),
+                measurement(kind, point - delta, ue, bs),
+            )
+            np.testing.assert_allclose(landmark[:, k], d / 2e-5, atol=1e-8)
+
+
+def test_compare_all_five_path_tables(indoor, tmp_path):
+    pytest.importorskip("gtsam")
+    from radio_slam.experiments.indoor import PATH_TABLES
+
+    folder = indoor / "path_sets"
+    folder.mkdir()
+    manifest = []
+    for n, name in enumerate(PATH_TABLES):
+        path = folder / f"{name}.csv"
+        write_csv(
+            path,
+            [
+                dict(
+                    frame_index=i,
+                    position=i + 1,
+                    row=0,
+                    tx_azimuth_deg=20.0,
+                    rx_azimuth_deg=45.0,
+                    path_length_m=6.0 + i + n,
+                )
+                for i in range(3)
+            ],
+        )
+        manifest.append(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  path_sets/{path.name}"
+        )
+    (indoor / "SHA256SUMS").write_text("\n".join(manifest) + "\n")
+    out = tmp_path / "tables"
+    main(
+        [
+            "indoor",
+            "--paths",
+            "tables",
+            "--data",
+            str(indoor),
+            "--output",
+            str(out),
+            "--particles",
+            "5",
+        ]
+    )
+    rows = list(csv.DictReader((out / "summary.csv").read_text().splitlines()))
+    assert {(r["paths"], r["method"]) for r in rows} == {
+        (k, m) for k in PATH_TABLES for m in FILTERS
+    }
+    assert not (out / "peak-impact.csv").exists()
+    assert (out / "index.html").is_file()
+    for n, k in enumerate(PATH_TABLES):
+        assert next(read_scans(out / k / "scans.jsonl")).measurements[0, 0] == 6.0 + n

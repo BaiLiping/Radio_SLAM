@@ -157,7 +157,9 @@ def main(argv=None):
     compare.add_argument(
         "--output", type=Path, required=True, help="New or empty result directory"
     )
-    indoor = commands.add_parser("indoor", help="Compare all six methods on 60GHz_Indoor_Data")
+    indoor = commands.add_parser(
+        "indoor", help="Compare all six methods in 2D on 60GHz_Indoor_Data"
+    )
     indoor.add_argument(
         "--data", type=Path, required=True, help="Directory containing DATASET.json"
     )
@@ -166,9 +168,9 @@ def main(argv=None):
     )
     indoor.add_argument(
         "--paths",
-        choices=(*PATH_SETS, "paired"),
+        choices=(*PATH_SETS, "paired", "tables"),
         default="canonical",
-        help="Original peaks, expanded peaks, all raw components or a paired comparison of the two peak sets",
+        help="Use one source, paired for both survey peak sets, or tables for all five IEEE and I/Q sources",
     )
     indoor.add_argument("--particles", type=int, default=64)
     indoor.add_argument("--bp-landmark-particles", type=int, default=128)

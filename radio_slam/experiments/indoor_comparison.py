@@ -12,7 +12,7 @@ from ..model import FILTERS, available_filters
 from ..shared.geometry import move, wrap
 from ..slam import RadioSLAM
 from .comparison import NAMES, STYLES
-from .indoor import indoor_config, load_indoor
+from .indoor import PATH_TABLES, indoor_config, load_indoor
 
 
 def _track(job):
@@ -28,7 +28,7 @@ def _track(job):
             frame_id=e.frame_id,
             x_m=float(e.mean[0]),
             y_m=float(e.mean[1]),
-            yaw_deg=float(np.rad2deg(e.mean[3])),
+            yaw_deg=float(np.rad2deg(e.mean[-2])),
             xy_std_m=float(np.sqrt(np.trace(e.covariance[:2, :2]))),
             va=sum(t.best.kind == "VA" for t in e.landmarks),
             sp=sum(t.best.kind == "SP" for t in e.landmarks),
@@ -107,7 +107,7 @@ def _report(output, runs, seed, config):
         seed=seed,
         particles=config.particles,
         bp_landmark_particles=config.bp_landmark_particles,
-        sigma=[config.process_std[0], round(np.rad2deg(config.process_std[3]), 6)],
+        sigma=[config.process_std[0], round(np.rad2deg(config.process_std[-2]), 6)],
         names=NAMES,
         colors={k: v[0] for k, v in STYLES.items()},
     )
@@ -138,10 +138,6 @@ def _compare_peaks(output, runs):
             )
         )
     write_csv(output / "peak-impact.csv", rows)
-    write_csv(
-        output / "summary.csv",
-        [dict(paths=name, **row) for name, run in runs.items() for row in run["summary"]],
-    )
 
 
 def compare_indoor(
@@ -166,7 +162,7 @@ def compare_indoor(
     output = Path(output)
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(f"Choose an empty output directory ({output} already contains data)")
-    choices = ("expanded", "canonical") if paths == "paired" else (paths,)
+    choices = {"paired": ("expanded", "canonical"), "tables": PATH_TABLES}.get(paths, (paths,))
     inputs = {name: load_indoor(root, paths=name) for name in choices}
     data = inputs[choices[0]]
     config = indoor_config(
@@ -176,12 +172,15 @@ def compare_indoor(
         yaw_std_deg=yaw_std_deg,
         bp_landmark_particles=bp_landmark_particles,
     )
+    # Different path sets may read different files, but common inputs must be identical.
+    hashes = {}
+    for release in inputs.values():
+        for path, digest in release.inputs.items():
+            if hashes.setdefault(path, digest) != digest:
+                raise ValueError("Dataset changed between reads")
     runs = {}
     for name, release in inputs.items():
-        # Check that a concurrent dataset update did not change shared inputs.
-        if not release.inputs.items() <= data.inputs.items():
-            raise ValueError("Dataset changed between paired reads")
-        dest = output / name if paths == "paired" else output
+        dest = output / name if len(inputs) > 1 else output
         print(
             f"Running {name} with {sum(len(s.measurements) for s in release.scans)} measurements",
             flush=True,
@@ -189,6 +188,11 @@ def compare_indoor(
         runs[name] = _run_set(release, dest, name, config, seed, jobs)
     if paths == "paired":
         _compare_peaks(output, runs)
+    if len(runs) > 1:
+        write_csv(
+            output / "summary.csv",
+            [dict(paths=name, **row) for name, run in runs.items() for row in run["summary"]],
+        )
     _report(output, runs, seed, config)
 
 
@@ -205,7 +209,9 @@ def _run_set(data, output, paths, config, seed, jobs):
             frames=len(data.scans),
             measurements=sum(len(s.measurements) for s in data.scans),
             controls="Exact body-frame increments from the survey. One nominal second per transition.",
-            prior="Known first survey pose, fixed common height and zero residual clock bias.",
+            prior="Known first survey pose and zero residual clock bias.",
+            receiver_order=["x_m", "y_m", "yaw_rad", "clock_m"],
+            landmark_order=["x_m", "y_m"],
             measurement_order=["path_length_m", "world_tx_azimuth_rad", "local_rx_azimuth_rad"],
         ),
     )

@@ -25,7 +25,7 @@ def _mark_mixture(parts):
 
 
 class BPMap:
-    """Marginal BP-SLAM with independent 3D map beliefs and one UE cloud."""
+    """Marginal BP-SLAM with independent map beliefs and one UE cloud."""
 
     def __init__(self, config: Config, seed):
         self.config = config
@@ -48,7 +48,7 @@ class BPMap:
         self.clouds = {}
         self.unseen = np.zeros(len(KINDS))
         self.spatial = tuple(
-            Gaussian(np.asarray(config.base_station), np.eye(3) * s**2)
+            Gaussian(np.asarray(config.base_station), np.eye(config.dimensions) * s**2)
             for s in config.prior_std
         )
 
@@ -86,12 +86,9 @@ class BPMap:
             if self.particle_map:
                 engine = self.engine
                 idx = systematic(weights, engine.rng, engine.num_particles)
-                dim = 2 if self.config.planar else 3
-                chol = np.linalg.cholesky(covs[idx, j, :dim, :dim])
-                offset = chol @ engine.rng.normal(size=(len(idx), dim, 1))
-                cloud = means[idx, j].copy()
-                cloud[:, :dim] += offset[..., 0]
-                clouds[label, kind] = cloud
+                chol = np.linalg.cholesky(covs[idx, j])
+                offset = chol @ engine.rng.normal(size=(len(idx), self.config.dimensions, 1))
+                clouds[label, kind] = means[idx, j] + offset[..., 0]
             parts.append((kind, mass, state))
         _, modes = _mark_mixture(parts)
         return Landmark(label, float(existence), modes)

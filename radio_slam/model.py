@@ -26,8 +26,8 @@ def available_filters():
 class Config:
     """Prior and noise standard deviations follow the corresponding state order.
 
-    UE state is [x, y, z, heading, clock bias in metres]. A zero vertical
-    prior and process spread explicitly constrain height to the supplied controls.
+    The receiver state is position followed by heading and clock bias in
+    metres. The position and each landmark use the station's two or three axes.
     """
 
     base_station: tuple[float, ...]
@@ -70,15 +70,20 @@ class Config:
     @property
     def planar(self):
         """Range and two azimuths, with all geometry in the horizontal plane."""
-        return len(self.measurement_std) == 3
+        return self.dimensions == 2
+
+    @property
+    def dimensions(self):
+        return len(self.base_station)
 
     def __post_init__(self):
+        dim = 2 if np.shape(self.base_station) == (2,) else 3
         for name, size in (
-            ("base_station", 3),
-            ("initial_mean", 5),
-            ("initial_std", 5),
-            ("process_std", 5),
-            ("measurement_std", 3 if np.shape(self.measurement_std) == (3,) else 5),
+            ("base_station", dim),
+            ("initial_mean", dim + 2),
+            ("initial_std", dim + 2),
+            ("process_std", dim + 2),
+            ("measurement_std", 2 * dim - 1),
             ("prior_std", 2),
             ("initial_mass", 2),
             ("birth_mass", 2),
@@ -91,15 +96,8 @@ class Config:
             if name not in ("base_station", "initial_mean") and (value < 0).any():
                 raise ValueError(f"{name} must be nonnegative")
             object.__setattr__(self, name, tuple(value.tolist()))
-        if self.planar:
-            if (
-                self.initial_std[2]
-                or self.process_std[2]
-                or self.initial_mean[2] != self.base_station[2]
-            ):
-                raise ValueError("Planar tracking requires a fixed common height")
-            if self.clutter_box is not None:
-                raise ValueError("3D box clutter is unavailable for planar tracking")
+        if self.planar and self.clutter_box is not None:
+            raise ValueError("3D box clutter is unavailable for planar tracking")
         if type(self.particles) is not int or self.particles < 2:
             raise ValueError("Use at least two particles for SLAM")
         if type(self.initial_candidates) is not int or self.initial_candidates < 1:

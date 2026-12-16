@@ -13,10 +13,10 @@ from ..shared.likelihoods import KINDS, birth_fits, scatterer_visibility
 
 
 def spatial_models(config: Config) -> dict[str, Model]:
-    """Build xyz Poisson birth priors. Radio paths have their own measurement noise."""
+    """Build spatial Poisson birth priors. Radio paths have their own measurement noise."""
     return {
         kind: Model(
-            dimensions=3,
+            dimensions=config.dimensions,
             detection_probability=config.detection_probability,
             survival_probability=config.survival_probability,
             gate=config.gate,
@@ -40,8 +40,9 @@ def predict_poisson(models, previous, initial):
         sources = births(model, [], initial)
         if sources:
             (source,) = sources
-            # RFS_Filters produces [xyz, velocity]. A landmark is stationary.
-            state = Gaussian(source.state.mean[:3], source.state.covariance[:3, :3])
+            # RFS_Filters produces [position, velocity]. A landmark is stationary.
+            d = model.dimensions
+            state = Gaussian(source.state.mean[:d], source.state.covariance[:d, :d])
             predicted[kind] = Component(mass + source.weight, state)
         elif mass > 0:
             predicted[kind] = Component(mass, survivor.state)

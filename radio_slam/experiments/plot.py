@@ -92,7 +92,11 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
     )
     route = fig.add_subplot(grid[:, 0])
     top, bottom = fig.add_subplot(grid[0, 1]), fig.add_subplot(grid[1, 1])
-    subtitle = "Synthetic experiment" if reference is not None else "Measurement replay"
+    subtitle = (
+        "Synthetic experiment"
+        if reference is not None
+        else ("2D measurement replay" if config.planar else "Measurement replay")
+    )
     method = f"{config.filter_name.upper()}   /   {config.particles} particles"
     if config.filter_name == "bp-pf":
         method = f"BP-PF   /   {config.particles} UE particles   /   {config.bp_landmark_particles} per landmark type"
@@ -132,11 +136,21 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
             _line(
                 top,
                 frames,
-                [np.sqrt(np.trace(e.covariance[:3, :3])) for e in estimates],
+                [
+                    np.sqrt(np.trace(e.covariance[: config.dimensions, : config.dimensions]))
+                    for e in estimates
+                ],
                 BLUE,
                 "Position",
             )
-            _line(top, frames, [np.sqrt(e.covariance[2, 2]) for e in estimates], TEAL, "Height")
+            if not config.planar:
+                _line(
+                    top,
+                    frames,
+                    [np.sqrt(e.covariance[2, 2]) for e in estimates],
+                    TEAL,
+                    "Height",
+                )
         else:
             _style(top, "Particle ESS")
             _line(

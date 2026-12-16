@@ -8,48 +8,45 @@ from gtsam import CustomFactor, NonlinearFactorGraph, PriorFactorVector, Values,
 from gtsam.noiseModel import Diagonal as DiagonalNoise
 from gtsam.noiseModel import Gaussian as GaussianNoise
 
-from ..shared.geometry import PLANAR_ROWS, linearize, move, residual, wrap
+from ..shared.geometry import linearize, move, residual, wrap
 
 
 def motion_model(state, controls):
     """Constant turn and climb with the derivative of translation w.r.t. yaw."""
     predicted = move(state, *controls)
-    jacobian = np.eye(5)
-    jacobian[0, 3] = state[1] - predicted[1]
-    jacobian[1, 3] = predicted[0] - state[0]
+    jacobian = np.eye(len(state))
+    jacobian[0, -2] = state[1] - predicted[1]
+    jacobian[1, -2] = predicted[0] - state[0]
     return predicted, jacobian
 
 
-def radio_model(kind, point, ue, bs, *, planar=False):
+def radio_model(kind, point, ue, bs):
     """Return predicted path, receiver and landmark Jacobians, or reject the ray."""
-    if planar and point is not None:
-        point = np.r_[point, bs[2]]
+    dim = len(bs)
     predicted, landmark, valid = linearize(kind, point, ue, bs)
     if not valid:
         return None
-    arrival = (bs if kind == "BS" else point) - ue[:3]
-    receiver = np.zeros((5, 5))
-    receiver[0, :3] = -arrival / np.linalg.norm(arrival)
-    receiver[0, 4] = 1.0
-    receiver[3:, :3] = -spherical(arrival)[1][1:]
-    receiver[3, 3] = -1.0
+    arrival = (bs if kind == "BS" else point) - ue[:dim]
+    receiver = np.zeros((len(predicted), len(ue)))
+    receiver[0, :dim] = -arrival / np.linalg.norm(arrival)
+    receiver[0, -1] = 1.0
+    receiver[dim:, :dim] = -spherical(arrival)[1][1:]
+    receiver[dim, -2] = -1.0
     if kind == "BS":
-        receiver[1:3, :3] = spherical(-arrival)[1][1:]
+        receiver[1:dim, :dim] = spherical(-arrival)[1][1:]
     elif kind == "VA":
         normal = point - bs
         normal = normal / np.linalg.norm(normal)
-        mirror = np.eye(3) - 2 * np.outer(normal, normal)
-        receiver[1:3, :3] = spherical(-mirror @ arrival)[1][1:] @ mirror
-    if planar:
-        return predicted[PLANAR_ROWS], receiver[PLANAR_ROWS], landmark[PLANAR_ROWS, :2]
+        mirror = np.eye(dim) - 2 * np.outer(normal, normal)
+        receiver[1:dim, :dim] = spherical(-mirror @ arrival)[1][1:] @ mirror
     return predicted, receiver, landmark
 
 
 @dataclass(frozen=True)
 class Receiver:
-    """Map graph variables to [x, y, z, yaw, clock].
+    """Map graph variables to position, yaw and clock.
 
-    Normally each pose is a single five-vector. A user-specified zero spread
+    Each pose starts as one vector. A user-specified zero spread
     makes a coordinate deterministic given its predecessor. Substitute that
     coordinate directly so neither an artificial noise floor nor a singular
     information matrix enters the covariance calculation.
@@ -64,18 +61,18 @@ class Receiver:
     def initial(cls, key, mean, free):
         fixed = mean.copy()
         fixed[free] = 0.0
-        return cls(fixed, {key: np.eye(5)[:, free]} if free.any() else {}, {})
+        return cls(fixed, {key: np.eye(len(free))[:, free]} if free.any() else {}, {})
 
     def advance(self, key, free, controls):
         if free.all():
-            return Receiver(np.zeros(5), {key: np.eye(5)}, {})
+            return Receiver(np.zeros(len(free)), {key: np.eye(len(free))}, {})
         fixed = move(self.offset, *controls)
         blocks = {k: block * ~free[:, None] for k, block in self.blocks.items()}
         turns = self.turns.copy()
         if not free[:2].all():
             for k, block in self.blocks.items():
-                if block[3].any():
-                    column = int(block[3].argmax())
+                if block[-2].any():
+                    column = int(block[-2].argmax())
                     dx, dy = fixed[:2] - self.offset[:2]
                     arc = np.array([[dx, -dy], [dy, dx]]) * ~free[:2, None]
                     if k in turns:
@@ -87,7 +84,7 @@ class Receiver:
         fixed[free] = 0.0
         blocks = {k: block for k, block in blocks.items() if block.any() or k in turns}
         if free.any():
-            blocks[key] = np.eye(5)[:, free]
+            blocks[key] = np.eye(len(free))[:, free]
         return Receiver(fixed, blocks, turns)
 
     def evaluate(self, vector):
@@ -103,23 +100,23 @@ class Receiver:
                 state[:2] += arc @ [c, s]
                 jac[key] = block.copy()
                 jac[key][:2, column] += arc @ [-s, c]
-        state[3] = wrap(state[3])
+        state[-2] = wrap(state[-2])
         return state, jac
 
 
-def projected_covariance(engine, *jacobians):
+def projected_covariance(engine, *jacobians, pose_size):
     """Project joint graph marginals, retaining shared keys and cross terms."""
     widths = {k: block.shape[1] for jac in jacobians for k, block in jac.items()}
     keys = list(widths)
     if not keys:
-        return np.zeros((5 * len(jacobians),) * 2)
+        return np.zeros((pose_size * len(jacobians),) * 2)
     if len(keys) == 1:
         cov = engine.marginalCovariance(keys[0])
     else:
         cov = engine.jointMarginalCovariance(keys).fullMatrix()
     rows = []
     for jac in jacobians:
-        height = next(iter(jac.values())).shape[0] if jac else 5
+        height = next(iter(jac.values())).shape[0] if jac else pose_size
         rows.append(np.hstack([jac.get(k, np.zeros((height, widths[k]))) for k in keys]))
     transform = np.vstack(rows)
     result = transform @ cov @ transform.T
@@ -152,8 +149,8 @@ def predict(engine, previous, index, controls, process_std):
         state, blocks = previous.evaluate(values.atVector)
         predicted, transition = motion_model(state, controls)
         delta = values.atVector(key) - predicted[free]
-        if free[3]:
-            yaw = np.count_nonzero(free[:3])
+        if free[-2]:
+            yaw = np.count_nonzero(free[:-2])
             delta[yaw] = wrap(delta[yaw])
         if jac is not None:
             for i, block in enumerate(blocks.values()):
@@ -180,7 +177,7 @@ def radio_factor(pose, kind, landmark_key, observation, covariance, station):
     def error(_factor, values, jac):
         ue, blocks = pose.evaluate(values.atVector)
         point = values.atVector(landmark_key) if landmark_key is not None else None
-        model = radio_model(kind, point, ue, station, planar=len(observation) == 3)
+        model = radio_model(kind, point, ue, station)
         if model is None:
             # A previously feasible path can become singular during relinearization.
             # Ignore it at this linearization, as in the association gate.

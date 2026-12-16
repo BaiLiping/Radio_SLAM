@@ -23,7 +23,7 @@ def plot(directory):
     fig.subplots_adjust(
         left=0.07, right=0.965, top=0.79, bottom=0.085, hspace=0.53, wspace=0.13
     )
-    fig.text(0.055, 0.94, "Indoor SLAM at 60 GHz", fontsize=23, weight="bold", color=ink)
+    fig.text(0.055, 0.94, "2D indoor SLAM at 60 GHz", fontsize=23, weight="bold", color=ink)
     fig.text(
         0.055,
         0.9,

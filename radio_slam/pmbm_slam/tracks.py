@@ -20,7 +20,7 @@ def _predict_track(track, config, pose):
     visible = tuple(
         m.kind != "SP"
         or config.scatterer_range is None
-        or np.linalg.norm(m.state.mean - pose[:3]) <= config.scatterer_range
+        or np.linalg.norm(m.state.mean - pose[: config.dimensions]) <= config.scatterer_range
         for m in modes
     )
     if all(visible):
