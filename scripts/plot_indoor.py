@@ -1,7 +1,8 @@
-"""Plot the two 60 GHz experiments side by side from the paired per-frame CSV."""
+"""Compare indoor SLAM errors by frame using the saved survey and path-table runs."""
 
 import argparse
 import csv
+import json
 from pathlib import Path
 
 import numpy as np
@@ -11,53 +12,124 @@ from matplotlib.ticker import MaxNLocator
 
 from radio_slam.experiments.comparison import NAMES
 
+METHODS = ("isam2", "pmbm", "gnn-pmb", "pmb", "bp-ekf", "bp-pf")
+# Legend and RMSE values use the same order in every panel.
+SOURCES = {
+    "canonical": ("Original", "#1e4d7b", "--", None),
+    "expanded": ("Expanded", "#bb4123", "-", None),
+    "iq-strongest": ("MATLAB strongest beam", "#7942a5", "-.", None),
+    "ieee-p99.9": ("IEEE 99.9% multipath", "#007f68", "-", "o"),
+}
 
-def plot(directory):
-    with (directory / "peak-impact.csv").open(encoding="utf-8") as file:
+
+def read_run(folder):
+    """Align the six trajectories by frame ID, independent of the CSV row order."""
+    with (folder / "frame-results.csv").open(encoding="utf-8") as file:
         rows = list(csv.DictReader(file))
-    methods = ["isam2", "pmbm", "gnn-pmb", "pmb", "bp-ekf", "bp-pf"]
+    frames = sorted({int(row["frame_id"]) for row in rows})
+    keys = [(name, frame) for name in METHODS for frame in frames]
+    by_key = {(r["method"], int(r["frame_id"])): r for r in rows}
+    if not frames or len(rows) != len(by_key) or set(by_key) != set(keys):
+        raise ValueError(f"Missing, duplicate or unknown method/frame in {folder}")
+    positions = [int(by_key[METHODS[0], frame]["position"]) for frame in frames]
+    counts = [int(by_key[METHODS[0], frame]["paths"]) for frame in frames]
+    errors = {}
+    for method in METHODS:
+        group = [by_key[method, frame] for frame in frames]
+        if [int(r["position"]) for r in group] != positions or [
+            int(r["paths"]) for r in group
+        ] != counts:
+            raise ValueError(f"Inconsistent source frames in {folder}")
+        errors[method] = np.array([float(r["position_error_m"]) for r in group])
+        if not np.isfinite(errors[method]).all() or (errors[method] < 0).any():
+            raise ValueError(f"Invalid position error in {folder}")
+    # Generated runs have one config per filter. The published tables share one.
+    config = folder / "isam2/config.json"
+    if not config.exists():
+        config = folder / "config.json"
+    if not config.exists():
+        config = folder.parent / "config.json"
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    return frames, positions, settings, sum(counts), errors
+
+
+def plot(directory, tables=None):
+    """Include the two MATLAB sources when a path-table directory is available."""
+    if tables is None and (directory / "tables").is_dir():
+        tables = directory / "tables"
+    folders = {key: directory / key for key in ("canonical", "expanded")}
+    if tables is not None:
+        folders.update({key: tables / key for key in ("iq-strongest", "ieee-p99.9")})
+    runs = {key: read_run(folder) for key, folder in folders.items()}
+    frames, positions, settings, _, _ = runs["canonical"]
+    for key, run in runs.items():
+        if run[:3] != (frames, positions, settings):
+            raise ValueError(f"Frame, position or configuration mismatch for {key}")
     ink, muted = "#172e42", "#526675"
-    fig = Figure(figsize=(13, 10), dpi=150, facecolor="white")
+    fig = Figure(figsize=(14, 11), dpi=150, facecolor="white")
     FigureCanvasAgg(fig)
     axes = fig.subplots(3, 2, sharex=True, sharey=True)
     fig.subplots_adjust(
-        left=0.07, right=0.965, top=0.79, bottom=0.085, hspace=0.53, wspace=0.13
+        left=0.061, right=0.97, top=0.795, bottom=0.08, hspace=0.52, wspace=0.12
     )
-    fig.text(0.055, 0.94, "2D indoor SLAM at 60 GHz", fontsize=23, weight="bold", color=ink)
+    fig.text(0.05, 0.946, "2D indoor SLAM at 60 GHz", fontsize=23, weight="bold", color=ink)
     fig.text(
-        0.055,
-        0.9,
-        "Horizontal position error (m)   /   Known survey increments   /   Seed 123",
+        0.05,
+        0.907,
+        f"Horizontal position error (m)   /   {len(frames)} survey frames   /   Known survey increments   /   Seed {settings['filter_seed']}",
         fontsize=12,
         color=muted,
     )
-    frames = sorted({int(row["frame_id"]) for row in rows})
-    for ax, name in zip(axes.flat, methods, strict=True):
-        group = [r for r in rows if r["method"] == name]
-        if [int(r["frame_id"]) for r in group] != frames:
-            raise ValueError(f"Inconsistent frame order for {name}")
-        count = sum(int(r["original_paths"]) for r in group)
-        expanded = count + sum(int(r["extra_peaks"]) for r in group)
+    for ax, name in zip(axes.flat, METHODS, strict=True):
         ax.set_title(NAMES[name], loc="left", fontsize=14, weight="bold", pad=13, color=ink)
-        for j, (field, label, color, style) in enumerate(
-            (
-                ("original_xy_m", f"Original · {count:,} paths", "#1e4d7b", "--"),
-                ("expanded_xy_m", f"With extra peaks · {expanded:,} paths", "#b63b25", "-"),
+        x0 = 1 - 0.17 * len(runs)
+        ax.text(
+            x0 - 0.02,
+            1.095,
+            "RMSE (m)",
+            ha="right",
+            va="center",
+            color=muted,
+            transform=ax.transAxes,
+            fontsize=10,
+        )
+        for j, (source, (_, _, _, count, errors)) in enumerate(runs.items()):
+            label, color, style, marker = SOURCES[source]
+            values = errors[name]
+            ax.plot(
+                frames,
+                values,
+                label=f"{label} · {count:,} paths",
+                color=color,
+                lw=2,
+                ls=style,
+                marker=marker,
+                markevery=4,
+                ms=4,
+                mec="white",
+                mew=0.55,
             )
-        ):
-            values = np.array([float(r[field]) for r in group])
-            ax.plot(frames, values, label=label, color=color, lw=2, ls=style)
+            x = x0 + j * 0.17
+            ax.plot(
+                [x, x + 0.052],
+                [1.095] * 2,
+                color=color,
+                lw=2,
+                ls=style,
+                clip_on=False,
+                transform=ax.transAxes,
+            )
             ax.text(
-                0.77 + 0.23 * j,
+                x + 0.155,
                 1.095,
-                f"{np.sqrt(np.mean(values**2)):.3f} m",
+                f"{np.sqrt(np.mean(values**2)):.3f}",
                 ha="right",
+                va="center",
                 color=color,
                 weight="bold",
                 transform=ax.transAxes,
                 fontsize=11,
             )
-        ax.text(0.555, 1.095, "RMSE", ha="right", color=muted, transform=ax.transAxes)
         ax.spines[:].set_visible(False)
         ax.set_axisbelow(True)
         ax.grid(axis="y", color="#dde6ed")
@@ -71,11 +143,13 @@ def plot(directory):
     fig.legend(
         *axes[0, 0].get_legend_handles_labels(),
         loc="center left",
-        bbox_to_anchor=(0.045, 0.86),
+        bbox_to_anchor=(0.04, 0.861),
         frameon=False,
-        ncols=2,
+        ncols=len(runs),
         fontsize=12,
         handlelength=3,
+        columnspacing=1.5,
+        labelcolor=ink,
     )
     fig.savefig(directory / "comparison.png")
 
@@ -83,4 +157,10 @@ def plot(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Paired indoor result directory")
-    plot(parser.parse_args().directory)
+    parser.add_argument(
+        "--tables",
+        type=Path,
+        help="Output of indoor --paths tables (defaults to DIRECTORY/tables when present)",
+    )
+    args = parser.parse_args()
+    plot(args.directory, args.tables)

@@ -45,14 +45,17 @@ The reporting threshold leaves the pose update unchanged.
 
 ## Compare the 60 GHz indoor survey
 
-Both experiments use the [60 GHz Indoor Data](https://github.com/BaiLiping/60GHz_Indoor_Data) repository.
+The graph compares four inputs from [60 GHz Indoor Data](https://github.com/BaiLiping/60GHz_Indoor_Data)
+across the same 45 frames. Each curve shows the horizontal position error of
+the SLAM method named in its panel. The MATLAB example supplies one strongest
+beam per frame. The published IEEE 99.9% table supplies multiple paths per frame.
 
 The [2D path table viewer](docs/indoor/tables/index.html) compares all six
 methods using IEEE 99%, 99.9% and 99.99%, the strongest beam and the I/Q
 multipath replay. See the [five-source summary](docs/indoor/tables/summary.csv).
 
 [Download the offline comparison](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/docs/indoor/index.html)
-and open it in a browser to switch between the two experiments at any frame.
+and open it in a browser to switch between the original and expanded paths at any frame.
 The [experiment notes](docs/indoor.md) explain the assumptions and include a separate
 test of all 10,609 components.
 
@@ -60,9 +63,12 @@ test of all 10,609 components.
 | --- | ---: | --- |
 | Original representative paths | 565 | [Frame estimates](docs/indoor/canonical/frame-results.csv) |
 | Original paths plus 1,171 extra peaks | 1,736 | [Frame estimates](docs/indoor/expanded/frame-results.csv) |
-| Paired comparison | Same controls and seed | [Per-frame changes](docs/indoor/peak-impact.csv) · [Survey summary](docs/indoor/summary.csv) |
+| MATLAB strongest beam | 45 | [Frame estimates](docs/indoor/tables/iq-strongest/frame-results.csv) |
+| IEEE 99.9% multipath | 362 | [Frame estimates](docs/indoor/tables/ieee-p99.9/frame-results.csv) |
 
-![Position error at each survey frame for both path sets and all six methods](docs/indoor/comparison.png)
+![2D position errors and RMSE for six SLAM methods using original paths, expanded paths, MATLAB strongest beams and IEEE 99.9% multipath](docs/indoor/comparison.png)
+
+[Original vs. expanded per-frame changes](docs/indoor/peak-impact.csv) · [Paired survey summary](docs/indoor/summary.csv)
 
 With the environment above, clone the data alongside this repository if needed.
 
@@ -72,6 +78,7 @@ radio-slam indoor --data ../60GHz_Indoor_Data --paths tables --jobs 6 \
   --output results/indoor-tables
 radio-slam indoor --data ../60GHz_Indoor_Data --paths paired --jobs 6 \
   --output results/indoor
+python scripts/plot_indoor.py results/indoor --tables results/indoor-tables
 ```
 
 Open `results/indoor/index.html` to step through the new run.

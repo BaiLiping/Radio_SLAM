@@ -9,7 +9,11 @@ The paired experiment uses the original paths once on their own and once with
 the extra peaks added. All 540 estimates are online outputs from the corresponding
 frame, including the initial frame. Each pass starts with a new tracker.
 
-![Original and expanded position errors by survey frame](indoor/comparison.png)
+The graph also shows the same six methods using the [MATLAB strongest beam](indoor/tables/iq-strongest/frame-results.csv)
+and [IEEE 99.9% multipath](indoor/tables/ieee-p99.9/frame-results.csv) inputs.
+Each panel lists the four position RMSE values in legend order.
+
+![Position errors by survey frame for original paths, expanded paths, MATLAB strongest beams and IEEE 99.9% multipath](indoor/comparison.png)
 
 The [original run](indoor/canonical/) and [expanded run](indoor/expanded/)
 each include the input hashes, replay scans, survey reference, configuration
@@ -39,12 +43,14 @@ the published IEEE tables.
 ## Reproduce the comparison
 
 Follow the [installation instructions](../README.md#run-isam2) and put the
-data checkout alongside Radio_SLAM. Choose an empty output directory.
+data checkout alongside Radio_SLAM. Run the table command above first to include
+the two additional curves. Omit `--tables results/indoor-tables` for the
+original and expanded comparison alone.
 
 ```bash
 radio-slam indoor --data ../60GHz_Indoor_Data --paths paired --jobs 6 \
   --output results/indoor
-python scripts/plot_indoor.py results/indoor
+python scripts/plot_indoor.py results/indoor --tables results/indoor-tables
 ```
 
 Open `results/indoor/index.html` in a browser. Use the selector, slider,
