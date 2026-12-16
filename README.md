@@ -46,6 +46,8 @@ The reporting threshold leaves the pose update unchanged.
 
 ## Compare the 60 GHz indoor survey
 
+Both experiments use the [60 GHz Indoor Data](https://github.com/BaiLiping/60GHz_Indoor_Data) repository.
+
 [Download the offline comparison](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/docs/indoor/index.html)
 and open it in a browser to switch between the two experiments at any frame.
 The [experiment notes](docs/indoor.md) explain the assumptions and include a separate
