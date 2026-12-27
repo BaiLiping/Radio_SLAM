@@ -1,0 +1,6 @@
+method,position_rmse_m,heading_rmse_deg,bias_rmse_m
+EK-PMB-10,0.1663,0.1362,0.0898
+EK-PMB-1,0.1979,0.1693,0.1016
+EK-PMBM-10,0.1604,0.1339,0.0857
+RBP-PMBM,0.1477,0.1048,0.0753
+EK-PHD,0.2542,0.2078,0.1423

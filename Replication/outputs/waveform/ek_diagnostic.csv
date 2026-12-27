@@ -1,0 +1,3 @@
+variant,trials,mean_rmse_m,median_rmse_m,rmse_over_1m,max_rmse_m,mean_heading_rmse_deg,mean_bias_rmse_m,final_va_gospa_m,final_sp_gospa_m
+original,1000,0.993426099,0.308969475,88,105.347520136,0.335882147,0.772454723,7.681128019,17.564463195
+one_block,1000,0.294364301,0.244944577,10,1.452953064,0.241333184,0.205390715,6.084922322,13.868686466

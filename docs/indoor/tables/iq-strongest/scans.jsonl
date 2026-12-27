@@ -1,0 +1,45 @@
+{"frame_id": 0, "time_s": 0.0, "measurements": [[13.85508987854017, -0.3298672286269282, 0.4049163864626846]], "speed": 0.0, "turn_rate": 0.0, "planar": true}
+{"frame_id": 1, "time_s": 1.0, "measurements": [[13.24516056132005, -0.3298672286269282, 0.4049163864626846]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 2, "time_s": 2.0, "measurements": [[13.24516056132005, -0.3804817769347637, 0.4049163864626846]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 3, "time_s": 3.0, "measurements": [[11.41537260966003, -2.001892652037496, -0.6841690667817772]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 4, "time_s": 4.0, "measurements": [[11.41537260966003, -1.9774580425095754, -0.7086036763096977]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 5, "time_s": 5.0, "measurements": [[7.755796706339754, -2.3317598806644244, 0.7853981633974483]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 6, "time_s": 6.0, "measurements": [[10.80544329243991, -0.4555309347705201, 0.4555309347705201]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 7, "time_s": 7.0, "measurements": [[10.80544329243991, -0.4555309347705201, 0.5567600313861911]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 8, "time_s": 8.0, "measurements": [[6.535938071899625, -2.1799162357409174, 0.9389871375729495]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 9, "time_s": 9.0, "measurements": [[6.535938071899625, -2.103121748653167, 0.9896016858807846]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 10, "time_s": 10.0, "measurements": [[5.926008754679503, -2.0525072003453317, 1.0646508437165405]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 11, "time_s": 11.0, "measurements": [[5.926008754679503, -1.9512781037296605, 1.1658799403322124]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 12, "time_s": 12.0, "measurements": [[5.316079437459496, -1.8762289458939043, 1.2671090369478835]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 13, "time_s": 13.0, "measurements": [[5.316079437459496, -1.7488199104983182, 1.3683381335635545]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 14, "time_s": 14.0, "measurements": [[5.316079437459496, -1.6475908138826472, 1.4695672301792255]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 15, "time_s": 15.0, "measurements": [[5.316079437459496, -1.5707963267948966, 1.5463617172669757]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 16, "time_s": 16.0, "measurements": [[5.316079437459496, -1.4433872913993104, 1.6737707526625618]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 17, "time_s": 17.0, "measurements": [[5.316079437459496, -1.3683381335635543, 1.7994344588061537]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 18, "time_s": 18.0, "measurements": [[5.316079437459496, -1.2409290981679684, 1.8500490071139897]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 19, "time_s": 19.0, "measurements": [[5.926008754679503, -1.1903145498601326, 2.001892652037496]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 20, "time_s": 20.0, "measurements": [[5.926008754679503, -1.0890854532444614, 2.0525072003453317]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 21, "time_s": 21.0, "measurements": [[5.926008754679503, -1.0140362954087054, 2.1537362969610028]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 22, "time_s": 22.0, "measurements": [[6.535938071899625, -0.9372418083209548, 2.281145332356589]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 23, "time_s": 23.0, "measurements": [[10.1955139752199, -2.584832622203602, 2.684316389567279]], "speed": 0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 24, "time_s": 24.0, "measurements": [[10.80544329243991, -2.584832622203602, 2.6075219024795278]], "speed": 0.3099999999999996, "turn_rate": 0.0, "lateral_speed": -0.3900000000000001, "planar": true}
+{"frame_id": 25, "time_s": 25.0, "measurements": [[11.41537260966003, -2.5603980126756816, 2.633701841259443]], "speed": 0.41000000000000014, "turn_rate": 0.0, "lateral_speed": -0.41999999999999993, "planar": true}
+{"frame_id": 26, "time_s": 26.0, "measurements": [[8.365726023559647, -0.9372418083209548, 2.230530784048753]], "speed": 0.0, "turn_rate": 0.0, "lateral_speed": -0.5, "planar": true}
+{"frame_id": 27, "time_s": 27.0, "measurements": [[8.365726023559647, -0.9634217471008699, 2.1537362969610028]], "speed": 0.0, "turn_rate": 0.0, "lateral_speed": -0.5000000000000004, "planar": true}
+{"frame_id": 28, "time_s": 28.0, "measurements": [[8.975655340779769, -0.9878563566287903, 2.1031217486531677]], "speed": 0.0, "turn_rate": 0.0, "lateral_speed": -0.5, "planar": true}
+{"frame_id": 29, "time_s": 29.0, "measurements": [[8.975655340779769, -1.064650843716541, 2.0525072003453317]], "speed": -0.4500000000000002, "turn_rate": 0.0, "lateral_speed": -0.20999999999999996, "planar": true}
+{"frame_id": 30, "time_s": 30.0, "measurements": [[8.975655340779769, -1.0890854532444614, 2.028072590817411]], "speed": -0.3699999999999992, "turn_rate": 0.0, "lateral_speed": -0.33999999999999986, "planar": true}
+{"frame_id": 31, "time_s": 31.0, "measurements": [[8.975655340779769, -1.1903145498601326, 1.9268434942017398]], "speed": -0.41999999999999993, "turn_rate": 0.0, "lateral_speed": -0.2699999999999996, "planar": true}
+{"frame_id": 32, "time_s": 32.0, "measurements": [[9.585584657999776, -1.2409290981679684, 1.8762289458939048]], "speed": -0.4200000000000008, "turn_rate": 0.0, "lateral_speed": -0.27000000000000046, "planar": true}
+{"frame_id": 33, "time_s": 33.0, "measurements": [[8.975655340779769, -1.2671090369478832, 1.8762289458939048]], "speed": -0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 34, "time_s": 34.0, "measurements": [[8.975655340779769, -1.3177235852557188, 1.7488199104983178]], "speed": -0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 35, "time_s": 35.0, "measurements": [[8.975655340779769, -1.392772743091475, 1.6982053621904827]], "speed": -0.49999999999999956, "turn_rate": 0.0, "planar": true}
+{"frame_id": 36, "time_s": 36.0, "measurements": [[16.90473646464044, -1.7488199104983182, -2.2549653935766734]], "speed": -0.5, "turn_rate": 0.0, "planar": true}
+{"frame_id": 37, "time_s": 37.0, "measurements": [[8.975655340779769, -1.494001839707146, 1.6475908138826476]], "speed": -0.45999999999999996, "turn_rate": 0.0, "lateral_speed": 0.25, "planar": true}
+{"frame_id": 38, "time_s": 38.0, "measurements": [[8.365726023559647, -1.5707963267948966, 1.5969762655748116]], "speed": -0.3500000000000001, "turn_rate": 0.0, "lateral_speed": 0.35000000000000053, "planar": true}
+{"frame_id": 39, "time_s": 39.0, "measurements": [[7.755796706339754, -1.5969762655748114, 1.6231562043547267]], "speed": -0.3500000000000001, "turn_rate": 0.0, "lateral_speed": 0.34999999999999964, "planar": true}
+{"frame_id": 40, "time_s": 40.0, "measurements": [[7.145867389119632, -1.6231562043547265, 1.4695672301792255]], "speed": -0.21999999999999997, "turn_rate": 0.0, "lateral_speed": 0.3899999999999997, "planar": true}
+{"frame_id": 41, "time_s": 41.0, "measurements": [[7.145867389119632, -1.6982053621904827, 1.4189526818713896]], "speed": -0.33999999999999986, "turn_rate": 0.0, "lateral_speed": 0.4200000000000004, "planar": true}
+{"frame_id": 42, "time_s": 42.0, "measurements": [[6.535938071899625, -1.7488199104983182, 1.3945180723434696]], "speed": -0.3400000000000001, "turn_rate": 0.0, "lateral_speed": 0.41999999999999993, "planar": true}
+{"frame_id": 43, "time_s": 43.0, "measurements": [[6.535938071899625, -1.8256143975860688, 1.3177235852557185]], "speed": -0.4, "turn_rate": 0.0, "lateral_speed": 0.2999999999999998, "planar": true}
+{"frame_id": 44, "time_s": 44.0, "measurements": [[5.926008754679503, -1.8256143975860688, 1.2932889757277977]], "speed": -0.04999999999999993, "turn_rate": 0.0, "lateral_speed": 0.4700000000000002, "planar": true}

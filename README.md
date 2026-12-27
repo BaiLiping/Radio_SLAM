@@ -1,0 +1,302 @@
+# Radio SLAM
+
+Track a receiver and map virtual anchors and scattering points from unordered
+radio paths. The [60 GHz indoor experiment](#compare-the-60-ghz-indoor-survey)
+uses **2D positions, yaw and a synchronized clock**. The synthetic lap uses
+3D geometry with elevation observations and an uncertain starting pose.
+
+The default method is [GTSAM iSAM2](docs/method.md#gtsam-isam2).
+All methods use [Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0)
+for Gaussian states, sensor geometry and scoring. The particle methods use [RFS_Filters](https://github.com/BaiLiping/RFS_Filters)
+and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations. This is not directly from the authors of those papers but just call previous open sourced filters. 
+
+**[Find the code for each SLAM method](radio_slam/README.md)** or follow a filter link below.
+
+| Filter | Package | How the map informs the receiver |
+| --- | --- | --- |
+| [`isam2`](radio_slam/isam2/smoother.py) (default) | GTSAM 4.3 | Match unlabelled paths and jointly update the trajectory and map. |
+| [`pmbm`](radio_slam/pmbm_slam/filter.py) | RFS_Filters | Score each receiver particle using up to `max_hypotheses` joint assignment hypotheses (12 in the demo). |
+| [`gnn-pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Keep one highest-weight joint hypothesis per receiver particle. |
+| [`pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
+| [`bp-ekf`](radio_slam/bp_slam/filter.py) | BP_Filters | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
+| [`bp-pf`](radio_slam/bp_slam/filter.py) | BP_Filters | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
+
+## Ge et al. (2022) replication on our code
+
+[OFDM environment and assumptions](Replication/WAVEFORM.md) · [Rerun report](Replication/outputs/waveform/report.pdf) · [Failure analysis](Replication/outputs/waveform/diagnosis.pdf) · [Accuracy](Replication/outputs/waveform/summary.csv) · [Timing](Replication/outputs/waveform/timing.csv)
+
+**How our simulation differs.** Our reading of [Equations 3–4](https://research.chalmers.se/publication/529031/file/529031_Fulltext.pdf#page=4)
+and [Section VII-A](https://research.chalmers.se/publication/529031/file/529031_Fulltext.pdf#page=11)
+is that Ge et al. likely simulated detections directly. Each visible path
+had a 90% chance of detection. For detected paths, they appear to have
+added Gaussian noise to the delay and angles using a covariance derived
+from the channel Fisher information matrix, with clutter generated separately.
+The paper does not say whether they synthesized noisy OFDM pilot samples.
+
+[Our simulator](Replication/waveform.py) explicitly generates a noisy 28 GHz
+OFDM pilot grid. It uses the same noise realization across paths to compute
+delay and angle errors around the simulated rays. Detection and clutter are
+sampled separately. The SLAM filters receive unlabelled path estimates and
+their uncertainties, along with the prior and motion controls.
+
+| Method | Trials | Mean position RMSE (m) | Mean time per step (ms) |
+| --- | ---: | ---: | ---: |
+| EK-PMB, γ = 10 | 1,000 | 0.953 | 8.03 |
+| EK-PMB, γ = 1 | 1,000 | 1.021 | 7.80 |
+| EK-PMBM, γ = 10 | 1,000 | 0.993 | 9.57 |
+| GNN-PMB, 1 hypothesis | 10 | 0.856 | 576.41 |
+| RBP-PMBM, up to 10 hypotheses | 10 | 0.816 | 742.71 |
+| RBP-PMBM, up to 20 hypotheses | 10 | 0.816 | 758.08 |
+
+We computed position RMSE over 40 steps per trial and averaged across
+trials. The particle methods used 2,000 particles with the same ten seeds.
+Hypothesis limits apply per particle. We measured runtime separately on one
+CPU core using the first 40-scan trajectory, including map readout.
+
+We retained all trials. For EK-PMBM, the ten highest RMSEs accounted for
+about 40% of the sum across 1,000 trials.
+
+The exact pilot weights, receiver combining and merge convention were
+unavailable. The public particle method retains Gaussian spatial priors and
+linearized landmark updates. The EK variants use a radio adapter and the
+public RFS engines. See the [implementation audit](Replication/README.md#public-code-used).
+
+![The physical scene and an example 64-tone received signal](Replication/outputs/waveform/environment.png)
+
+## Run iSAM2
+
+Use Python 3.12 and Git for the tested setup. From the repository root run
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev,plot]"
+radio-slam demo --output results/lap --plot
+```
+
+A standard install includes [GTSAM 4.3.0](https://pypi.org/project/gtsam/4.3.0/#files)
+on supported Linux and macOS systems with CPython 3.11–3.14. On Python 3.10
+or systems without GTSAM, select a particle method explicitly, for example
+`radio-slam demo --filter pmbm --output results/pmbm`.
+
+The iSAM2 backend checks whether each path is direct, comes from an
+existing or new landmark, or is clutter. A second matching observation adds a
+landmark to the graph along with both raw measurements. By default the map
+reports it after three matches. Use `--isam2-min-hits 2` for earlier readout.
+The reporting threshold leaves the pose update unchanged.
+
+## Compare the 60 GHz indoor survey
+
+The graph compares three inputs from [60 GHz Indoor Data](https://github.com/BaiLiping/60GHz_Indoor_Data)
+across the same 45 frames. Each curve shows the horizontal position error of
+the SLAM method named in its panel. The **combined** run uses the MATLAB
+strongest beam in place of its matching IEEE 99% path at each position.
+That gives 45 MATLAB measurements and 222 other IEEE paths, with each match
+counted once. [See the matches by frame](docs/indoor/tables/combined/combination.csv).
+
+The [2D path table viewer](docs/indoor/tables/index.html) opens on the combined
+run. The selector also includes the five individual sources for comparison.
+See the [summary by input and method](docs/indoor/tables/summary.csv).
+
+[Download the offline comparison](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/docs/indoor/index.html)
+and open it in a browser to switch between the original and expanded paths at any frame.
+The [experiment notes](docs/indoor.md) explain the assumptions and include a separate
+test of all 10,609 components.
+
+| Experiment | Measurements across 45 frames | Results for six methods |
+| --- | ---: | --- |
+| Original representative paths | 565 | [Frame estimates](docs/indoor/canonical/frame-results.csv) |
+| Original paths plus 1,171 extra peaks | 1,736 | [Frame estimates](docs/indoor/expanded/frame-results.csv) |
+| MATLAB strongest beam + IEEE 99% | 267 | [Frame estimates](docs/indoor/tables/combined/frame-results.csv) |
+
+![2D position errors and RMSE for six SLAM methods using original, expanded and combined MATLAB strongest beam plus IEEE 99% inputs](docs/indoor/comparison.png)
+
+[Original vs. expanded per-frame changes](docs/indoor/peak-impact.csv) · [Paired survey summary](docs/indoor/summary.csv)
+
+With the environment above, clone the data alongside this repository if needed.
+
+```bash
+git clone https://github.com/BaiLiping/60GHz_Indoor_Data.git ../60GHz_Indoor_Data
+radio-slam indoor --data ../60GHz_Indoor_Data --paths tables --jobs 6 \
+  --output results/indoor-tables
+radio-slam indoor --data ../60GHz_Indoor_Data --paths paired --jobs 6 \
+  --output results/indoor
+python scripts/plot_indoor.py results/indoor --tables results/indoor-tables
+```
+
+Open `results/indoor/index.html` to step through the new run.
+Each of the six filters receives the same scans and exact survey increments
+within each run. These increments already reproduce the surveyed route, so the
+errors measure deviations under the assumed process noise and radio updates.
+
+## Results by frame
+
+[Compare all 40 frames side by side](docs/frame-results.md#position-rmse-m)
+or download the [frame statistics](docs/frame-results.csv) and
+[default demo estimates](docs/demo-frames.csv). The [Python simulator](radio_slam/experiments/simulation.py)
+generates 30 laps. All six methods receive the same scans on each lap.
+**All estimate height** with 2 m initial uncertainty and 0.25 m/√s motion
+noise on each position axis. The plot compares online estimates at each
+frame, including the reported height uncertainty.
+
+![Position, height, heading, clock bias, 3D map errors, height uncertainty and correct landmark counts over 40 frames](docs/frame-results.png)
+
+Across the [30 synthetic laps](docs/validation.md), iSAM2 had 0.551 m
+3D position RMSE and 0.341 m height RMSE. It reported the correct final
+landmark counts on all 30 laps. The three-hit rule delays first reports.
+At frame 28 each particle method had both counts correct on 28 laps.
+iSAM2 reached 11 correct laps at frame 29 and all 30 at frame 38.
+
+Regenerate the tables, plot and CSV files with
+`radio-slam compare --jobs 4 --output results/comparison`. The
+[trial records](docs/trial-frames.csv) include all 7,200 individual estimates.
+Without GTSAM the comparison runs the five particle methods.
+
+## Replay a lap
+
+Open `results/lap/overview.png` from the [iSAM2 demo](#run-isam2). The demo
+starts from an offset prior at 0 s and uses a noisy 3D trajectory, a 50 m
+scatterer visibility radius, random missed detections and clutter. Scans
+**1 through 40** run from 0.5 s to 20 s. With simulation seed 7, iSAM2
+recovers four virtual anchors and four scatterers at the last scan.
+See [the paired trials](docs/validation.md) for variability.
+
+![Default iSAM2 lap with a trajectory, final map, receiver errors and 3D map errors](docs/lap.png)
+
+Replay uses the saved `config.filter_name` when present and defaults to
+`isam2` when the field is absent. The following commands reproduce the demo
+estimates and check that they match byte for byte.
+
+```bash
+radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
+  --output results/replayed --plot
+cmp results/lap/estimates.jsonl results/replayed/estimates.jsonl
+```
+
+To compare PMBM and both BP methods with iSAM2 on the **same observations**,
+override `--filter` on replay. The saved input files stay unchanged.
+These particle methods use 64 receiver particles and seed 123 in the demo.
+
+```bash
+radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
+  --filter pmbm --output results/pmbm-replay --plot
+radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
+  --filter bp-ekf --output results/bp-ekf --plot
+radio-slam replay --config results/lap/config.json --scans results/lap/scans.jsonl \
+  --filter bp-pf --bp-landmark-particles 128 --output results/bp-pf --plot
+```
+
+The same filter names work with `demo` and the Python `Config.filter_name`
+setting. BP-PF uses 128 samples per landmark type by default. Both BP modes
+accept `--bp-max-iterations` and `--bp-tolerance`.
+
+```bash
+radio-slam demo --filter pmb --particles 128 --output results/pmb
+radio-slam demo --filter gnn-pmb --output results/single
+```
+
+Use a new or empty output directory for each run. Replaying a demo in the same
+environment uses only the saved configuration and scans. Reference states and
+landmark IDs never enter the filter.
+
+[Installation](pyproject.toml) pins the three libraries to compatible Git
+commits. To update an existing environment after pulling this checkout, run
+`python -m pip install --upgrade -e ".[dev,plot]"`.
+
+## Supply your own scans
+
+The configuration JSON has two keys, `config` with [Config](radio_slam/model.py)
+settings and `filter_seed` with a nonnegative integer. Start from the demo's
+`config.json` or [the example configuration](examples/lap.json). Each line of
+`scans.jsonl` is one scan. This example includes an explicit empty scan.
+
+```jsonl
+{"frame_id":8,"time_s":0.5,"speed":22.22,"turn_rate":0.314159,"measurements":[[381.5,0.154,-0.515,1.58,0.515]]}
+{"frame_id":11,"time_s":1.0,"speed":22.22,"turn_rate":0.314159,"measurements":[]}
+```
+
+Each 3D path has **five** entries. Units are metres and radians.
+
+| Column | Meaning |
+| --- | --- |
+| 1 | Total path length plus receiver clock bias, both in metres. Convert a measured delay in seconds by multiplying by the propagation speed. |
+| 2, 3 | Departure azimuth and elevation, pointing from the world-aligned station toward the next point on the path. |
+| 4, 5 | Arrival azimuth and elevation, looking from the receiver toward the previous point, relative to receiver yaw. |
+
+Azimuth increases from +x toward +y. Elevation is measured above the horizontal.
+The estimator wraps both azimuth residuals. Use `covariance` for a 5 × 5
+measurement covariance or one such matrix per row. Otherwise the diagonal
+variances come from `measurement_std`.
+
+For a planar replay, set `planar` to true on every scan and supply only columns
+1, 2 and 4. Use three measurement standard deviations or 3 × 3 covariances.
+Set `base_station` to `[x, y]` and use `[x, y, heading, clock_m]` for the
+receiver mean, prior and process standard deviations. Omit climb and elevation.
+See the [2D configuration](docs/indoor/expanded/config.json).
+Positive `lateral_speed` means motion
+to the receiver's left, independent of forward `speed`.
+
+Frame IDs are nonnegative integers. IDs and timestamps increase strictly, with
+gaps allowed. An initial scan at `initial_time` updates once without motion.
+Horizontal `speed` (m/s), `turn_rate` (rad/s) and `climb_rate` (m/s) apply over
+the interval ending at this timestamp and default to zero. Even with zero
+commanded climb, height varies in the demo because `process_std[2]` is positive.
+Replays honor the supplied `initial_std` and `process_std`, including older
+configurations with explicitly fixed height.
+
+```python
+from radio_slam import RadioSLAM
+from radio_slam.io import read_config, read_scans
+
+config, seed = read_config("results/lap/config.json")
+slam = RadioSLAM(config, seed=seed)
+for scan in read_scans("results/lap/scans.jsonl"):
+    estimate = slam.step(scan)
+    print(estimate.frame_id, estimate.mean, len(estimate.landmarks))
+```
+
+For a single sensor observing range and bearing, the standalone RFS library
+also has [2D and 3D nonlinear models](https://github.com/BaiLiping/RFS_Filters/blob/d3385123b78e9f7b09f10db572a28b0ef04fa35b/README.md#track-from-range-and-bearing).
+The radio models here account for reflections and receiver clock bias.
+
+## Read the results
+
+| File | Contents |
+| --- | --- |
+| `trajectory.csv` | Frame, timestamp, pose, clock bias and map counts. Only 3D runs include height and its standard deviation. Particle runs include ESS and resampling, BP includes iteration count, and iSAM2 includes path counts by decision. |
+| `estimates.jsonl` | Online estimate and covariance in position, heading, clock order. Position and landmark means have two coordinates in 2D and three in 3D. BP includes probabilities and iSAM2 includes hard associations. |
+| `particles.npz` | Particle methods only. Pre-resampling particles, weights, log scores, proposal corrections, RFS hypothesis counts (zero for BP) and ancestor indices. An identity row indicates unchanged ancestry. |
+| `config.json` | Filter settings and random seed. |
+| `scans.jsonl`, `metrics.csv` | Demo inputs and separate truth-based scoring. Replays consume the input file directly. |
+| `overview.png` | Optional map with simulation errors or replay diagnostics. |
+
+A landmark label is the frame and zero-based observation index of its first
+detection. It has no correspondence to a simulator object ID.
+
+For iSAM2, `estimate.isam2_association` and JSON `isam2.paths` follow the
+input row order. Each entry gives the decision (`BS`, `VA`, `SP`, `new`
+or `clutter`), its birth label when applicable, and the number of hits.
+The continuous graph conditions on the selected type and association.
+Reported tracks carry unit weights for those decisions. Particle fields
+are null in JSON and blank in CSV.
+
+For BP, `estimate.bp_association` and the JSONL `bp` object describe the
+graph **before** creating or pruning tracks. Rows follow `bp_labels` (JSON
+`bp.labels`), with `None` / `null` for the station. Columns retain input path
+order. `hit` and `miss` are association probabilities. `unused` includes
+new landmarks and clutter, and `birth` gives the new-landmark share of each
+path's total probability. The [receiver update](docs/method.md#shared-map-bp)
+uses the incoming `to_track` messages.
+
+## Development
+
+```bash
+python -m pytest -q
+ruff check .
+ruff format --check .
+python -m build
+```
+
+The [model assumptions](docs/method.md) include a single known station, static
+landmarks, yaw-only orientation and single-bounce paths. The validation data
+are synthetic.
