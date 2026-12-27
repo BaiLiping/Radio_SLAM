@@ -47,11 +47,23 @@ their uncertainties, along with the prior and motion controls.
 | GNN-PMB, 1 hypothesis | 10 | 0.856 | 576.41 |
 | RBP-PMBM, up to 10 hypotheses | 10 | 0.816 | 742.71 |
 | RBP-PMBM, up to 20 hypotheses | 10 | 0.816 | 758.08 |
+| iSAM2 online | 1,000 | 0.145 | 30.59 |
+| iSAM2 + bundle adjustment (offline) | 1,000 | 0.068 | After the lap |
 
 We computed position RMSE over 40 steps per trial and averaged across
 trials. The particle methods used 2,000 particles with the same ten seeds.
 Hypothesis limits apply per particle. We measured runtime separately on one
 CPU core using the first 40-scan trajectory, including map readout.
+
+**iSAM2 and bundle adjustment** are additional comparisons on the same
+40,000 scans. After scan 40, reading the entire trajectory from iSAM2 gave
+0.067784 m RMSE. The batch solve then gave 0.067782 m and took another
+173 ms per lap on the timing replay. Almost all the improvement over the
+online estimates came from later scans refining earlier poses. Both
+results had the correct final counts of both landmark types on just 32 of
+1,000 laps. [Results and configuration](Replication/WAVEFORM.md#isam2-and-offline-bundle-adjustment)
+· [Per-trial results](Replication/outputs/waveform/isam2_trials.csv)
+· [Timing](Replication/outputs/waveform/isam2_timing.csv)
 
 We retained all trials. For EK-PMBM, the ten highest RMSEs accounted for
 about 40% of the sum across 1,000 trials.
@@ -84,6 +96,23 @@ existing or new landmark, or is clutter. A second matching observation adds a
 landmark to the graph along with both raw measurements. By default the map
 reports it after three matches. Use `--isam2-min-hits 2` for earlier readout.
 The reporting threshold leaves the pose update unchanged.
+
+### Bundle adjustment after iSAM2
+
+Run the optional [batch optimizer](radio_slam/isam2/bundle.py) after the
+last scan to refine the trajectory and landmarks together. It keeps
+iSAM2’s associations fixed. Use the online results for real-time decisions.
+
+```bash
+radio-slam demo --bundle-adjustment --output results/lap-ba --plot
+radio-slam replay --config results/lap-ba/config.json --scans results/lap-ba/scans.jsonl \
+  --bundle-adjustment --output results/replayed-ba --plot
+```
+
+The root of each run contains the original online estimates. The
+`bundle_adjustment/` subdirectory contains the offline estimates and plot.
+In Python, call `adjusted = slam.bundle_adjust()` after the last
+`slam.step(scan)`. [How the solve works](docs/method.md#offline-bundle-adjustment).
 
 ## Compare the 60 GHz indoor survey
 
@@ -134,22 +163,24 @@ errors measure deviations under the assumed process noise and radio updates.
 [Compare all 40 frames side by side](docs/frame-results.md#position-rmse-m)
 or download the [frame statistics](docs/frame-results.csv) and
 [default demo estimates](docs/demo-frames.csv). The [Python simulator](radio_slam/experiments/simulation.py)
-generates 30 laps. All six methods receive the same scans on each lap.
+generates 30 laps. All six online methods receive the same scans on each lap.
 **All estimate height** with 2 m initial uncertainty and 0.25 m/√s motion
-noise on each position axis. The plot compares online estimates at each
-frame, including the reported height uncertainty.
+noise on each position axis. The dashed iSAM2 + BA curve uses the full
+lap and is scored separately from the six online estimates.
 
 ![Position, height, heading, clock bias, 3D map errors, height uncertainty and correct landmark counts over 40 frames](docs/frame-results.png)
 
 Across the [30 synthetic laps](docs/validation.md), iSAM2 had 0.551 m
-3D position RMSE and 0.341 m height RMSE. It reported the correct final
-landmark counts on all 30 laps. The three-hit rule delays first reports.
+3D position RMSE and 0.341 m height RMSE. The offline result after bundle
+adjustment had **0.313 m** 3D position RMSE and **0.245 m** height RMSE.
+Both reported the correct final landmark counts on all 30 laps. The
+three-hit rule delays first reports.
 At frame 28 each particle method had both counts correct on 28 laps.
 iSAM2 reached 11 correct laps at frame 29 and all 30 at frame 38.
 
 Regenerate the tables, plot and CSV files with
 `radio-slam compare --jobs 4 --output results/comparison`. The
-[trial records](docs/trial-frames.csv) include all 7,200 individual estimates.
+[trial records](docs/trial-frames.csv) include 7,200 online and 1,200 offline estimates.
 Without GTSAM the comparison runs the five particle methods.
 
 ## Replay a lap

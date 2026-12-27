@@ -12,6 +12,9 @@ from ..slam import RadioSLAM
 from .simulation import demo_config, score, simulate
 
 FILTERS = available_filters()
+# Bundle adjustment revisits an existing graph. It has no separate online solver.
+BA = "isam2-ba"
+CASES = FILTERS + ((BA,) if "isam2" in FILTERS else ())
 NAMES = {
     "pmbm": "PMBM",
     "gnn-pmb": "GNN-PMB",
@@ -19,6 +22,7 @@ NAMES = {
     "bp-ekf": "BP-EKF",
     "bp-pf": "BP-PF",
     "isam2": "iSAM2",
+    BA: "iSAM2 + BA (offline)",
 }
 ERRORS = {
     "position_error_m": "position_rmse_m",
@@ -40,34 +44,39 @@ def run_lap(seeds, *, frames=40, config=None):
     for name in FILTERS:
         slam = RadioSLAM(replace(config, filter_name=name), seed=filter_seed)
         estimates = [slam.step(scan) for scan in scans]
-        metrics = score(estimates, truth)
-        for e, errors in zip(estimates, metrics, strict=True):
-            rows.append(
-                dict(
-                    seed=seed,
-                    filter_seed=filter_seed,
-                    frame_id=e.frame_id,
-                    time_s=e.time_s,
-                    case=name,
-                    x_m=e.mean[0],
-                    y_m=e.mean[1],
-                    z_m=e.mean[2],
-                    heading_rad=e.mean[3],
-                    clock_bias_m=e.mean[4],
-                    position_error_m=errors["position_m"],
-                    height_error_m=errors["height_m"],
-                    height_std_m=np.sqrt(e.covariance[2, 2]),
-                    heading_error_deg=errors["heading_deg"],
-                    clock_error_m=errors["clock_m"],
-                    va_gospa_m=errors["va_gospa_m"],
-                    sp_gospa_m=errors["sp_gospa_m"],
-                    va=sum(t.best.kind == "VA" for t in e.landmarks),
-                    sp=sum(t.best.kind == "SP" for t in e.landmarks),
-                    ess=e.effective_particles,
-                    converged=bool(e.converged),
-                )
-            )
+        rows.extend(_frame_rows(name, estimates, truth, seed, filter_seed))
+        if name == "isam2":
+            # Score the online snapshots first, then adjust this same completed graph.
+            rows.extend(_frame_rows(BA, slam.bundle_adjust(), truth, seed, filter_seed))
     return sorted(rows, key=lambda row: row["frame_id"])
+
+
+def _frame_rows(name, estimates, truth, seed, filter_seed):
+    metrics = score(estimates, truth)
+    for e, errors in zip(estimates, metrics, strict=True):
+        yield dict(
+            seed=seed,
+            filter_seed=filter_seed,
+            frame_id=e.frame_id,
+            time_s=e.time_s,
+            case=name,
+            x_m=e.mean[0],
+            y_m=e.mean[1],
+            z_m=e.mean[2],
+            heading_rad=e.mean[3],
+            clock_bias_m=e.mean[4],
+            position_error_m=errors["position_m"],
+            height_error_m=errors["height_m"],
+            height_std_m=np.sqrt(e.covariance[2, 2]),
+            heading_error_deg=errors["heading_deg"],
+            clock_error_m=errors["clock_m"],
+            va_gospa_m=errors["va_gospa_m"],
+            sp_gospa_m=errors["sp_gospa_m"],
+            va=sum(t.best.kind == "VA" for t in e.landmarks),
+            sp=sum(t.best.kind == "SP" for t in e.landmarks),
+            ess=e.effective_particles,
+            converged=bool(e.converged),
+        )
 
 
 def summarize(rows):
@@ -80,7 +89,7 @@ def summarize(rows):
         seed = (row["seed"], row["filter_seed"])
         if times.setdefault(frame, time) != time:
             raise ValueError(f"Inconsistent time for frame {frame}")
-        if row["case"] not in FILTERS:
+        if row["case"] not in CASES:
             raise ValueError(f"Unknown filter {row['case']}")
         group = index.setdefault((frame, row["case"]), {})
         if seed in group:
@@ -91,7 +100,7 @@ def summarize(rows):
         raise ValueError("No frame results")
     summary = []
     for frame, time in sorted(times.items()):
-        for name in FILTERS:
+        for name in CASES:
             group = index.get((frame, name), {})
             if group.keys() != trials:
                 raise ValueError(f"Missing trials for frame {frame}, {name}")
@@ -126,6 +135,7 @@ STYLES = {
     "bp-ekf": ("#c34b16", "-", "D"),
     "bp-pf": ("#8253af", (0, (5, 2, 1, 2)), "v"),
     "isam2": ("#bb2256", "-", "P"),
+    BA: ("#735100", (0, (6, 2)), "X"),
 }
 PANELS = {
     "position_rmse_m": "3D position RMSE (m)",
@@ -144,7 +154,7 @@ def plot_comparison(path, summary):
     from matplotlib.figure import Figure
     from matplotlib.ticker import MaxNLocator
 
-    grouped = {name: [r for r in summary if r["case"] == name] for name in FILTERS}
+    grouped = {name: [r for r in summary if r["case"] == name] for name in CASES}
     frames = [r["frame_id"] for r in grouped[FILTERS[0]]]
     count = summary[0]["trials"]
     ink, muted = "#162e44", "#455d73"
@@ -155,10 +165,16 @@ def plot_comparison(path, summary):
         left=0.077, right=0.965, top=0.83, bottom=0.064, hspace=0.59, wspace=0.18
     )
     fig.text(0.055, 0.95, "Radio SLAM by frame", fontweight="bold", color=ink, fontsize=23)
+    subtitle = (
+        f"{count} paired synthetic laps   /   {len(frames)} scans per lap   /   "
+        f"{len(FILTERS)} online filters on the same scans"
+    )
+    if BA in CASES:
+        subtitle += "   /   offline bundle adjustment after each lap"
     fig.text(
         0.055,
         0.921,
-        f"{count} paired synthetic laps   /   {len(frames)} scans per lap   /   identical observations for all {len(FILTERS)} methods",
+        subtitle,
         color=muted,
         fontsize=12,
     )
@@ -169,7 +185,7 @@ def plot_comparison(path, summary):
         ax.grid(axis="y", color="#dce6ec", linewidth=0.9)
         ax.grid(axis="x", color="#edf1f4", linewidth=0.7)
         ax.tick_params(colors=muted, labelsize=10, length=0, pad=6)
-        for i, name in enumerate(FILTERS):
+        for i, name in enumerate(CASES):
             color, ls, marker = STYLES[name]
             ax.plot(
                 frames,
@@ -180,7 +196,7 @@ def plot_comparison(path, summary):
                 lw=2.3 if i == 0 else 1.7,
                 marker=marker,
                 ms=5,
-                markevery=(i, len(FILTERS)),
+                markevery=(i, len(CASES)),
                 mec="white",
                 mew=0.55,
             )
@@ -198,12 +214,12 @@ def plot_comparison(path, summary):
     fig.legend(
         handles,
         labels,
-        ncols=len(FILTERS),
+        ncols=len(CASES),
         loc="center left",
         bbox_to_anchor=(0.046, 0.886),
         frameon=False,
-        handlelength=3,
-        columnspacing=2,
+        handlelength=2.4,
+        columnspacing=1.2,
         fontsize=12,
         labelcolor=ink,
     )
@@ -211,10 +227,10 @@ def plot_comparison(path, summary):
 
 
 def comparison_table(rows, field, *, counts=False):
-    """Show every source frame and highlight ties at the displayed precision."""
+    """Rank online estimates only, preserving ties at the displayed precision."""
     lines = [
-        "| Frame | Time (s) | " + " | ".join(NAMES[k] for k in FILTERS) + " |",
-        "|" + " ---: |" * (2 + len(FILTERS)),
+        "| Frame | Time (s) | " + " | ".join(NAMES[k] for k in CASES) + " |",
+        "|" + " ---: |" * (2 + len(CASES)),
     ]
     by_frame = {}
     for row in rows:
@@ -228,6 +244,8 @@ def comparison_table(rows, field, *, counts=False):
             cells.append(
                 f"**{cell}**" if value == best and min(values) != max(values) else cell
             )
+        if BA in CASES:
+            cells.append(str(results[BA]) if counts else f"{results[BA]:.3f}")
         lines.append(f"| {frame} | {time:.1f} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -235,24 +253,37 @@ def comparison_table(rows, field, *, counts=False):
 def write_report(output, summary, demo, first_seed, trials):
     text = [
         "# Radio SLAM by source frame",
-        f"All {len(FILTERS)} methods receive the same unlabelled scans in each lap and estimate "
+        f"All {len(FILTERS)} online filters receive the same unlabelled scans in each lap and estimate "
         "receiver height. The tables summarize "
         f"{trials} paired synthetic laps with simulation seeds {first_seed}–{first_seed + trials - 1} "
         "and particle seeds 1,000 higher. The [default demo](#default-demo) is shown separately.",
-        "[Frame statistics (CSV)](frame-results.csv) · [All trial estimates (CSV)](trial-frames.csv) · "
-        "[Default demo estimates (CSV)](demo-frames.csv)",
-        "![Receiver and map performance by source frame](frame-results.png)",
-        "The receiver errors and 3D GOSPA values are root mean squares over trials at each "
-        "frame. Each row highlights the lowest error or highest count at the displayed precision. "
-        "Rows where all methods tie have no highlight. The figure also shows the square root of "
-        "the mean reported height variance. Compare this uncertainty with the measured height RMSE.",
-        "## Position RMSE (m)",
-        comparison_table(summary, "position_rmse_m"),
-        "## Height, heading, clock and map results",
-        "Expand a metric to see the values for every frame. GOSPA scores use a 20 m cutoff, order 2 "
-        "and α = 2. The count table reports how many laps have exactly four virtual anchors and "
-        "four scatterers at the given frame.",
     ]
+    if BA in CASES:
+        text.append(
+            "**iSAM2 + BA (offline)** uses bundle adjustment after the last scan of each lap. "
+            "It refines the receiver trajectory and landmark coordinates together using the "
+            "same iSAM2 graph. The labels, types, associations and landmarks eligible for "
+            "reporting at each frame stay fixed. Later observations can improve earlier "
+            "positions and uncertainty estimates. The online iSAM2 column preserves each "
+            "estimate as it was returned at that frame."
+        )
+    text.extend(
+        [
+            "[Frame statistics (CSV)](frame-results.csv) · [All trial estimates (CSV)](trial-frames.csv) · "
+            "[Default demo estimates (CSV)](demo-frames.csv)",
+            "![Receiver and map performance by source frame](frame-results.png)",
+            "The receiver errors and 3D GOSPA values are root mean squares over trials at each "
+            "frame. Bold values mark the lowest online error or highest online count at the displayed precision. "
+            "Rows where all online filters tie have no highlight. The figure also shows the square root of "
+            "the mean reported height variance. Compare this uncertainty with the measured height RMSE.",
+            "## Position RMSE (m)",
+            comparison_table(summary, "position_rmse_m"),
+            "## Height, heading, clock and map results",
+            "Expand a metric to see the values for every frame. GOSPA scores use a 20 m cutoff, order 2 "
+            "and α = 2. The count table reports how many laps have exactly four virtual anchors and "
+            "four scatterers at the given frame.",
+        ]
+    )
     for key in (
         "height_rmse_m",
         "heading_rmse_deg",

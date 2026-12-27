@@ -75,7 +75,7 @@ def _map(ax, config, estimates, reference):
     )
 
 
-def plot_results(path, config, estimates, reference=None, metrics=None):
+def plot_results(path, config, estimates, reference=None, metrics=None, *, offline=False):
     """Plot estimates and errors for simulation, or observed filter diagnostics for replay."""
     fig = Figure(figsize=(12.2, 6.8), facecolor="white", dpi=150)
     FigureCanvasAgg(fig)
@@ -102,6 +102,8 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
         method = f"BP-PF   /   {config.particles} UE particles   /   {config.bp_landmark_particles} per landmark type"
     if config.filter_name == "isam2":
         method = "GTSAM iSAM2   /   Discrete MAP association"
+        if offline:
+            method = "GTSAM iSAM2   /   Offline bundle adjustment"
     fig.text(0.067, 0.928, "Radio SLAM", fontsize=22, weight="bold", color=INK)
     fig.text(
         0.069,

@@ -35,6 +35,50 @@ Of 224,232 visible paths, 201,742 were detected, giving 0.8997. There were 40,20
 
 The particle code still uses Gaussian spatial priors, Laplace birth evidence and linearized updates. The EK variants still use the radio adapter, and spatial merging still only affects map readout. Those differences from the authors’ implementations are documented in the [filter audit](README.md#choices-that-prevent-an-exact-numerical-match). This rerun tests the environment alone. Any observed change combines effects of phase, shared noise and the particular noise realizations.
 
+## iSAM2 and offline bundle adjustment
+
+[Graph comparison](outputs/waveform/isam2.png) · [Per-trial scores and costs](outputs/waveform/isam2_trials.csv) · [Frame errors](outputs/waveform/isam2_frames.csv) · [Timing](outputs/waveform/isam2_timing.csv) · [Raw estimates](outputs/waveform/isam2.npz)
+
+These additional GTSAM comparisons use the same 1,000 archived trajectories,
+40,000 scans and measurement covariances as the three EK cases.
+The study by Ge et al. did not benchmark these methods. [The driver](isam2.py)
+verifies the input fingerprints against the EK archive. It runs iSAM2 once
+per lap, freezes each online result, reads the final incremental trajectory,
+then calls [bundle adjustment](../radio_slam/isam2/bundle.py) on that graph.
+Truth enters scoring only after all three trajectories have been estimated.
+
+| Trajectory | Position RMSE (m) | Heading RMSE (°) | Clock RMSE (m) | Final VA GOSPA (m) | Final SP GOSPA (m) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Online iSAM2 | 0.144795 | 0.2207 | 0.1063 | 19.283 | 18.109 |
+| Final iSAM2 trajectory before batch optimization | 0.067784 | 0.2020 | 0.0436 | — | — |
+| iSAM2 + BA, offline | 0.067782 | 0.2020 | 0.0436 | 19.284 | 18.110 |
+
+Mean per-lap position RMSE decreased relative to the online snapshots on
+998 of 1,000 laps. The paired mean reduction was 0.0770 m (95% t interval
+0.0748 to 0.0792 m). Relative to the completed iSAM2 trajectory, the
+batch solve changed mean RMSE by just −0.0016 mm (95% interval −0.0061
+to +0.0030 mm). Most of the benefit came from iSAM2 smoothing past poses.
+All batch objectives decreased. Six trials reached 50 iterations and
+remain in the statistics.
+
+The public iSAM2 implementation uses its standard initial and later birth
+masses of (4, 4) and (0.05, 0.05). The particle setup's zero recurrent mass
+would prevent new iSAM2 candidates after the first scan. With those particle
+settings, a [ten-trial control](outputs/waveform/isam2_prior_control.npz)
+averaged 0.166 m online, compared with 0.142 m on those same ten inputs
+with the iSAM2 defaults. The default three-hit readout and fixed height
+were retained. Both online and adjusted estimates were scored through
+the same spatial map reduction as the other waveform runs. It can merge
+different groups as coordinates change. Only 32 of 1,000 laps had both
+final counts correct in either series. The batch solve cannot repair
+an incorrect fixed label or type.
+
+On the first trajectory, [three serial replays](time_isam2.py) on one core
+averaged 30.59 ms per online scan and another 173.3 ms per completed
+40-scan batch including output. Parallel job timings are recorded
+separately. Blank particle-specific columns in the shared tables do not
+apply to graph estimates.
+
 ## Replay or regenerate
 
 From the repository root in the tested Python 3.12 environment, use the following commands. The first command after the thread settings regenerates the data. Skip that command to replay the stored data.
@@ -46,6 +90,8 @@ python -m Replication.environment --jobs 10
 python -m Replication.run --scenario waveform --family rbp gnn cap10 --jobs 10
 python -m Replication.run --scenario waveform --family ek --jobs 12
 taskset --cpu-list 10 python -m Replication.timing --scenario waveform
+python -m Replication.isam2 --jobs 14
+taskset --cpu-list 10 python -m Replication.time_isam2
 python -m Replication.verify_waveform --jobs 6
 python -m Replication.wave_report
 python -m pytest -q Replication tests

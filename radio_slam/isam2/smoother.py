@@ -11,6 +11,7 @@ from ..model import Config, Estimate, Landmark, Mode, PathMatch, Scan
 from ..shared.geometry import wrap
 from ..shared.likelihoods import KINDS, birth_fits
 from .association import associate, gated_matches
+from .bundle import Frame, optimize
 from .factors import (
     Receiver,
     initial_receiver,
@@ -76,6 +77,8 @@ class ISAM2SLAM:
         self.next_key = 0
         self.pending: dict[int, FirstHit] = {}
         self.tracks: dict[int, Track] = {}
+        self.frames: list[Frame] = []
+        self.bundle_stats = None
 
     def _births(self, scan, noise, mean):
         config = self.config
@@ -188,13 +191,18 @@ class ISAM2SLAM:
             )
             paths[j] = PathMatch("new", label, 1)
 
-    def _landmarks(self):
-        for key, track in self.tracks.items():
-            if track.hits >= self.config.isam2_min_hits:
-                point = self.engine.calculateEstimateVector(key)
-                covariance = self.engine.marginalCovariance(key)
-                state = Gaussian(point, (covariance + covariance.T) / 2)
-                yield Landmark(track.label, 1.0, (Mode(track.kind, 1.0, state),))
+    def bundle_adjust(self) -> list[Estimate]:
+        """Solve the fixed-association nonlinear graph in a separate batch optimizer."""
+        estimates, self.bundle_stats = optimize(self.engine, self.frames, self.tracks)
+        return estimates
+
+    def _landmarks(self, keys):
+        for key in keys:
+            track = self.tracks[key]
+            point = self.engine.calculateEstimateVector(key)
+            covariance = self.engine.marginalCovariance(key)
+            state = Gaussian(point, (covariance + covariance.T) / 2)
+            yield Landmark(track.label, 1.0, (Mode(track.kind, 1.0, state),))
 
     def step(self, scan: Scan, dt, noise):
         """Freeze each online estimate at the end of its scan, even on a later revisit."""
@@ -219,11 +227,17 @@ class ISAM2SLAM:
         mean, jac = self.pose.evaluate(self.engine.calculateEstimateVector)
         if None in paths:
             self._remember(scan, noise, mean, paths)
+        keys = tuple(
+            k for k, track in self.tracks.items() if track.hits >= self.config.isam2_min_hits
+        )
+        frame = Frame(scan.frame_id, scan.time_s, self.pose, keys, tuple(paths))
+        self.frames.append(frame)
+        self.bundle_stats = None
         return Estimate(
             scan.frame_id,
             scan.time_s,
             mean.copy(),
             projected_covariance(self.engine, jac, pose_size=len(mean)),
-            tuple(self._landmarks()),
-            isam2_association=tuple(paths),
+            tuple(self._landmarks(keys)),
+            isam2_association=frame.matches,
         )

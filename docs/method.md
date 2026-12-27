@@ -316,6 +316,36 @@ map for frame k use only observations through k. The comparison scores
 those online snapshots. The `converged` field indicates completion of
 the discrete assignment, with no iterative BP limit for iSAM2.
 
+### Offline bundle adjustment
+
+After processing the scans, `RadioSLAM.bundle_adjust()` returns a new
+list of estimates in scan order. It reads iSAM2’s accepted nonlinear graph
+and its current estimate of **all** graph variables. The graph already
+contains the prior, motion factors, landmark priors and original accepted
+radio measurements, including each confirmed landmark’s first return.
+
+The [batch solve](../radio_slam/isam2/bundle.py) uses GTSAM
+Levenberg–Marquardt to minimize the sum of squared, covariance-weighted
+factor residuals jointly over all free receiver coordinates and static
+landmarks. It uses up to 50 iterations with relative and absolute cost
+tolerances of 1e-8 and 1e-9. A nonfinite or increasing objective raises an
+error. `slam.smoother.bundle_stats` records the initial and final graph
+costs and iteration count until the next scan. Hitting the iteration
+limit can leave a partially refined estimate.
+
+The optimizer keeps discrete path assignments and landmark types fixed.
+Each frame reports only the labels eligible at that frame. A label’s
+coordinates and covariance come from the full batch solution. The pose
+covariance projects the joint marginal through the same deterministic
+coordinate constraints as the online solver. The batch call leaves the
+incremental graph and previously returned online estimates unchanged.
+
+There are two distinct effects. iSAM2 has already smoothed earlier poses
+by the last update. A batch solve can refine that completed trajectory
+further. Comparing against the poses frozen at each scan measures both
+effects. [The waveform benchmark](../Replication/WAVEFORM.md#isam2-and-offline-bundle-adjustment)
+records all three trajectories so the additional effect can be measured.
+
 ## Receiver proposals and resampling
 
 The [proposal and resampling routines](../radio_slam/shared/particles.py)

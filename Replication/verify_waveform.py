@@ -6,12 +6,13 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 from .environment import BASE, DATA, TRIALS, load_trial
+from .isam2 import METHODS as GRAPH
 from .run import OUTPUT, PARTICLE, fingerprint
 from .scenario import simulate
 from .summarize import read_results
 from .waveform import generate
 
-WORKLOAD = {"waveform": (*PARTICLE, "ek")}
+WORKLOAD = {"waveform": (*PARTICLE, "ek", "isam2")}
 
 
 def _verify_one(i):
@@ -75,9 +76,10 @@ def verify(jobs, inputs_only=False):
             axis=-1,
         )
         np.testing.assert_allclose(rows[:, :, 5:8], errors, rtol=0, atol=1e-9)
-        np.testing.assert_array_equal(
-            rows[:, :, 14], expected[: len(rows), :, 1:3].sum(axis=-1)
-        )
+        if method not in GRAPH:
+            np.testing.assert_array_equal(
+                rows[:, :, 14], expected[: len(rows), :, 1:3].sum(axis=-1)
+            )
         assert np.all(rows[:, :, 8:10] ** 2 + 1e-8 >= 200 * abs(rows[:, :, 10:12] - 4))
         print(method, len(rows), "trials checked")
 

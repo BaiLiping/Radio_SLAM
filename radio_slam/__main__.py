@@ -43,9 +43,6 @@ def run(args):
             yaw_std_deg=args.yaw_std_deg,
         )
         return
-    if args.plot:
-        from .experiments.plot import plot_results
-
     overrides = {
         key: getattr(args, key)
         for key in (
@@ -59,7 +56,7 @@ def run(args):
     if args.filter is not None:
         overrides["filter_name"] = args.filter
     if args.command == "demo":
-        from .experiments.simulation import demo_config, score, simulate
+        from .experiments.simulation import demo_config, simulate
 
         config = demo_config(
             particles=args.particles,
@@ -69,10 +66,19 @@ def run(args):
             **overrides,
         )
         seed = args.filter_seed
-        scans, reference = simulate(config, seed=args.seed, frames=args.frames)
     else:
         config, seed = read_config(args.config)
         config = replace(config, **overrides)
+
+    if args.bundle_adjustment and config.filter_name != "isam2":
+        raise ValueError("--bundle-adjustment requires --filter isam2")
+    plot_results = None
+    if args.plot:
+        from .experiments.plot import plot_results
+
+    if args.command == "demo":
+        scans, reference = simulate(config, seed=args.seed, frames=args.frames)
+    else:
         scans = read_scans(args.scans)
         reference = None
 
@@ -81,21 +87,34 @@ def run(args):
     if not estimates:
         raise ValueError("The input contains no scans")
     output.mkdir(parents=True, exist_ok=True)
-    save_results(output, config, seed, estimates)
+    if reference is not None:
+        write_jsonl(output / "scans.jsonl", map(scan_record, scans))
+    _save_pass(output, config, seed, estimates, reference, plot_results)
+    if args.bundle_adjustment:
+        adjusted = slam.bundle_adjust()
+        offline = output / "bundle_adjustment"
+        offline.mkdir()
+        _save_pass(offline, config, seed, adjusted, reference, plot_results, offline=True)
 
+
+def _save_pass(output, config, seed, estimates, reference, plot_results, *, offline=False):
+    save_results(output, config, seed, estimates)
     final = estimates[-1]
     method = (
         "GTSAM iSAM2 | discrete MAP association"
         if final.isam2_association is not None
         else f"{config.filter_name} | {config.particles} particles"
     )
+    if offline:
+        method = "Offline bundle adjustment | fixed iSAM2 associations"
     print(
         f"{method} | {len(estimates)} scans "
         f"| frames {estimates[0].frame_id}..{final.frame_id} | {len(final.landmarks)} final landmarks"
     )
     metrics = None
     if reference is not None:
-        write_jsonl(output / "scans.jsonl", map(scan_record, scans))
+        from .experiments.simulation import score
+
         metrics = score(estimates, reference)
         write_csv(output / "metrics.csv", metrics)
         for key, name, unit in (
@@ -110,8 +129,10 @@ def run(args):
         print(
             f"Warning: {config.filter_name} association reached its iteration limit. See trajectory.csv."
         )
-    if args.plot:
-        plot_results(output / "overview.png", config, estimates, reference, metrics)
+    if plot_results is not None:
+        plot_results(
+            output / "overview.png", config, estimates, reference, metrics, offline=offline
+        )
     print(f"Results saved in {output}")
 
 
@@ -199,6 +220,11 @@ def main(argv=None):
         help=f"Override config.filter_name (defaults to {Config.filter_name} if omitted from JSON)",
     )
     for command in (demo, replay):
+        command.add_argument(
+            "--bundle-adjustment",
+            action="store_true",
+            help="After iSAM2, save offline estimates with fixed associations in bundle_adjustment/",
+        )
         command.add_argument(
             "--isam2-min-hits",
             type=int,

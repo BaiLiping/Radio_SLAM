@@ -11,7 +11,7 @@ and a yaw rate of π/10 rad/s. One nominal turn therefore takes 20 s or
 The [simulator](../radio_slam/experiments/simulation.py) adds process noise on all five
 receiver coordinates and creates unlabelled paths with independent missed
 detections and clutter. Zero commanded climb still produces a varying
-height. All six methods use 2 m prior standard deviation on each position
+height. All six online methods use 2 m prior standard deviation on each position
 coordinate and 0.25 m/√s process noise on each axis. The measurement
 standard deviations are 0.2 m and 0.015 rad for each of the four angles.
 
@@ -26,7 +26,7 @@ from a reobserved scatterer without a direct path.
 ## Paired 40-scan experiments
 
 Each row aggregates 30 synthetic laps, seeds 300–329, with particle seeds
-1300–1329. The nine cases use the same scans for each seed.
+1300–1329. The ten cases share the same scans for each seed.
 The particle methods use 64 receiver particles. BP-PF also uses 128 landmark particles per
 type per track. The motion baseline integrates the controls from
 the prior mean. Direct-path localization considers every measurement as a
@@ -35,8 +35,15 @@ prior-sampling case draws one proposal from the prior or motion transition.
 The other particle filters use guided sampling. Both BP modes use one association
 graph per scan and initialize their shared map from the full set of prior
 candidates. iSAM2 uses a discrete MAP assignment and incremental smoothing
-without particle sampling. All scores use the estimate returned at the
-time of each scan, before later observations can revise that pose.
+without particle sampling. Online scores use each estimate as it stood at
+the end of its scan.
+
+The **iSAM2 + BA (offline)** row uses the same iSAM2 session after all 40
+scans. [Bundle adjustment](../radio_slam/isam2/bundle.py) jointly refines
+the receiver trajectory and landmarks with the accepted associations fixed.
+Future observations can improve earlier poses and landmark coordinates.
+Each frame retains the labels that iSAM2 had reported by that frame. This
+preserves the three-hit reporting rule and the original landmark counts.
 
 Position, height, heading and clock entries are root mean squared errors over
 1,200 estimates. Position includes all three axes. Height isolates the
@@ -60,6 +67,11 @@ scatterers. Correct counts alone do not guarantee accurate locations.
 | BP-EKF | 1.036 | 0.780 | 0.361 | 0.554 | 3.277 | 1.885 | 29/30 |
 | BP-PF | 1.177 | 0.869 | 0.385 | 0.638 | 3.581 | 2.101 | 29/30 |
 | iSAM2 | 0.551 | 0.341 | 0.280 | 0.336 | 0.965 | 0.741 | 30/30 |
+| iSAM2 + BA (offline) | 0.313 | 0.245 | 0.200 | 0.125 | 0.965 | 0.741 | 30/30 |
+
+Bundle adjustment reduced the trajectory position RMSE on all 30 laps.
+The final map scores changed by less than 0.00001 m in aggregate. At the
+last scan, online iSAM2 had already processed the whole lap.
 
 The five particle methods reported one fewer virtual anchor on seed 302.
 PMBM, GNN-PMB and PMB also reported one fewer scatterer on seed 323.
@@ -70,19 +82,21 @@ and other layouts would be needed to assess field performance.
 
 ### Comparing the same source frame
 
-[The frame tables](frame-results.md) show all six methods on each scan.
+[The frame tables](frame-results.md) show six online methods and the
+offline iSAM2 refinement on each scan.
 For each metric, square each lap's error at frame i, average those 30
 squares and then take the square root. A row at frame i covers that single
-frame. The [full trial CSV](trial-frames.csv) contains 7,200 individual
+frame. The [full trial CSV](trial-frames.csv) contains 8,400 individual
 estimates keyed by simulation seed, filter seed, source frame, timestamp
-and method. The independent [default demo](demo-frames.csv) has 240
+and method. The independent [default demo](demo-frames.csv) has 280
 estimates from seeds 7 and 123 and is excluded from those averages.
 
-All 7,200 estimates have positive height variance. The frame statistic
+All 8,400 estimates have positive height variance. The frame statistic
 `height_rms_std_m` is the square root of the mean reported variance,
 while `height_rmse_m` measures actual error. Across all frames and laps,
 iSAM2 reported 0.399 m RMS height uncertainty against 0.341 m measured
-height RMSE. The five particle methods reported 0.299–0.315 m against
+height RMSE. Offline bundle adjustment reported 0.239 m against 0.245 m.
+The five particle methods reported 0.299–0.315 m against
 0.742–0.869 m measured error. These gaps suggest that the particle
 estimates understate vertical uncertainty on this experiment.
 
@@ -102,6 +116,9 @@ with exhaustive enumeration, verify analytic Jacobians with finite
 differences and check a known Gaussian posterior with correlated radio
 noise. They also test a revisited scatterer without a direct path and
 independently permute measurement rows along with their covariances.
+The [benchmark test](../tests/test_benchmark.py) checks that the two
+iSAM2 rows use the same session, score their respective trajectories,
+and report the same landmark labels at every frame.
 
 Reshuffling all scans in seeds 300–329 preserved the inferred matches for
 all 7,306 input paths after accounting for the new birth row indices.
@@ -126,9 +143,10 @@ source frame IDs across all six methods.
 
 ## Reproduce the results
 
-The recorded trials used Python 3.12.3, NumPy 2.5.5, SciPy 1.18.1,
-[GTSAM 4.3.0](https://github.com/borglab/gtsam/tree/4.3.0) and the
-[filter revisions recorded with the original benchmark](https://github.com/BaiLiping/Radio_SLAM/blob/cfc56acb1a7c028e1b043d4d8714eeac6098996e/pyproject.toml#L14-L15).
+The recorded trials used Python 3.12.3, NumPy 2.5.5, SciPy 1.18.1 and
+[GTSAM 4.3.0](https://github.com/borglab/gtsam/tree/4.3.0). The original
+particle baselines used [RFS_Filters d338512](https://github.com/BaiLiping/RFS_Filters/tree/d3385123b78e9f7b09f10db572a28b0ef04fa35b)
+and [BP_Filters a134dd3](https://github.com/BaiLiping/BP_Filters/tree/a134dd3318c785f1798f7402b5db8cacc5c8c2da).
 New installations use the [pinned shared and tracker libraries](../pyproject.toml).
 Floating-point libraries and random-number generators can affect assignment
 ties, particle ancestry and later estimates. Run from the repository root

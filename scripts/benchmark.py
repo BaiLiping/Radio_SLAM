@@ -7,12 +7,14 @@ from pathlib import Path
 
 import numpy as np
 
-from radio_slam import RadioSLAM, available_filters
+from radio_slam import RadioSLAM
+from radio_slam.experiments.comparison import BA, NAMES
+from radio_slam.experiments.comparison import CASES as COMPARISON_CASES
 from radio_slam.experiments.simulation import demo_config, score, simulate
 from radio_slam.io import write_csv
 from radio_slam.shared.geometry import move, wrap
 
-CASES = ("motion", "direct", "pmbm-prior", *available_filters())
+CASES = ("motion", "direct", "pmbm-prior", *COMPARISON_CASES)
 
 
 def rms(values):
@@ -24,6 +26,8 @@ def trial(seed):
     scans, truth = simulate(config, seed=seed)
     runs = {}
     for name in CASES[1:]:
+        if name == BA:
+            continue  # This is a second readout of the existing iSAM2 session.
         if name == "direct":
             cfg = replace(
                 config,
@@ -38,6 +42,8 @@ def trial(seed):
             cfg = replace(config, filter_name=name)
         slam = RadioSLAM(cfg, seed=seed + 1000)
         runs[name] = [slam.step(scan) for scan in scans]
+        if name == "isam2":
+            runs[BA] = slam.bundle_adjust()
 
     # Integrate the same controls from the same prior mean, without updates.
     x = np.asarray(config.initial_mean)
@@ -114,7 +120,7 @@ def main():
     args.output.parent.mkdir(exist_ok=True, parents=True)
     write_csv(args.output, results)
     print(
-        "case        pos(m)   z(m)   yaw(deg) clock(m) VA(m)  SP(m)  mean ESS   4+4   BP warnings"
+        "case                  pos(m)   z(m)   yaw(deg) clock(m) VA(m)  SP(m)  mean ESS   4+4   warnings"
     )
     for case in CASES:
         rows = [r for r in results if r["case"] == case]
@@ -133,8 +139,9 @@ def main():
             values.append(f"{fn(data):7.3f}" if data else "      -")
         exact = sum(r["final_va"] == r["final_sp"] == 4 for r in rows)
         warnings = sum(r["unconverged_scans"] or 0 for r in rows)
+        label = NAMES.get(case, case)
         print(
-            f"{case:10} {' '.join(values)}   {exact if rows[0]['final_va'] is not None else '-':>4}   {warnings}"
+            f"{label:20} {' '.join(values)}   {exact if rows[0]['final_va'] is not None else '-':>4}   {warnings}"
         )
 
 

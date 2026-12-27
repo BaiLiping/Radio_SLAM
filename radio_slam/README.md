@@ -25,6 +25,9 @@ these implementations.
   global nearest neighbour matching in [`association.py`](isam2/association.py).
   [`factors.py`](isam2/factors.py) defines the motion and radio constraints
   that the smoother uses to update the trajectory and landmarks.
+  After the last scan, [bundle adjustment](isam2/bundle.py) optionally
+  optimizes the full graph with the accepted associations held fixed.
+  Call `RadioSLAM.bundle_adjust()` or add `--bundle-adjustment` to demo or replay.
 
 ## Shared code and experiments
 

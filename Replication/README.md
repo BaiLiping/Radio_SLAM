@@ -1,6 +1,6 @@
 # Ge et al. (2022) with the public Radio_SLAM implementation
 
-**New experiment.** The [OFDM environment rerun](WAVEFORM.md) preserves the results below for comparison and uses a shared physical noise realization for all paths. This page documents the earlier generator.
+**New experiment.** The [OFDM environment rerun](WAVEFORM.md) preserves the results below for comparison and uses a shared physical noise realization for all paths. This page documents the earlier generator. The rerun also includes [iSAM2 and offline bundle adjustment](WAVEFORM.md#isam2-and-offline-bundle-adjustment).
 
 [Four-page report](outputs/comparison.pdf) · [Summary](outputs/summary.csv) · [Trial scores](outputs/trials.csv) · [Per-step means](outputs/curves.csv) · [Paired differences](outputs/paired.csv) · [Serial timing](outputs/timing.csv)
 
@@ -12,7 +12,7 @@ The [article](https://doi.org/10.1109/JSAC.2022.3155504) assigns **10 Monte Carl
 
 ## Public code used
 
-The baseline is [Radio_SLAM b98dbfa](https://github.com/BaiLiping/Radio_SLAM/tree/b98dbfa09e91b7da3bb220dd04e50b9aee851e2c). The existing package and default iSAM2 configuration are unchanged.
+The baseline is [Radio_SLAM baseline](https://github.com/BaiLiping/Radio_SLAM/tree/5db092f5362a2ffbc1e8be1f6596f52767b0bef9/radio_slam). The existing package and default iSAM2 configuration are unchanged.
 
 | Operation | Code actually called |
 | --- | --- |

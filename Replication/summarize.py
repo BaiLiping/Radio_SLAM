@@ -6,6 +6,8 @@ from itertools import combinations
 import numpy as np
 from scipy.stats import t as student
 
+from .isam2 import GRAPH_COLUMNS
+from .isam2 import METHODS as GRAPH
 from .run import CAP10, COLUMNS, EK, GNN, OUTPUT, PARTICLE, RBP, ROOT
 from .scenario import STEPS
 
@@ -24,6 +26,7 @@ LABELS = dict(
         strict=True,
     )
 )
+LABELS.update({"isam2": "iSAM2 online", "isam2-ba": "iSAM2 + BA (offline)"})
 WORKLOADS = {
     "joint": (*PARTICLE, "ek"),
     "isolated": (*PARTICLE, "ek"),
@@ -66,16 +69,30 @@ def read_results(workloads=WORKLOADS, directory=OUTPUT):
     for setup, families in workloads.items():
         results[setup] = {}
         for family in families:
-            count = 1000 if family == "ek" else 10
-            with np.load(directory / f"{setup}_{family}.npz") as f:
-                assert tuple(f["columns"]) == COLUMNS
+            graph = family == "isam2"
+            count = 1000 if family == "ek" or graph else 10
+            filename = "isam2.npz" if graph else f"{setup}_{family}.npz"
+            with np.load(directory / filename) as f:
+                assert tuple(f["columns"]) == (GRAPH_COLUMNS if graph else COLUMNS)
                 assert np.array_equal(f["seeds"], np.arange(count) + 529032)
-                if family != "replay":
+                if not graph and family != "replay":
                     assert f["scenario"].item() == setup
                 assert len(set(f["inputs"])) == count
                 for i, key in enumerate(f["inputs"]):
                     k = ("isolated" if setup == "literal" else setup, i)
                     assert identities.setdefault(k, key) == key
+                if graph:
+                    assert setup == "waveform" and not f["particle_prior"].item()
+                    for method, key in zip(GRAPH, ("online", "batch"), strict=True):
+                        x = f[key]
+                        assert x.shape == (count, STEPS, len(GRAPH_COLUMNS))
+                        assert (
+                            np.isfinite(x).all()
+                            and (x[:, :, 5:] >= 0).all()
+                            and (x[:, :, 2] == 0).all()
+                        )
+                        results[setup][method] = x
+                    continue
                 names = EK if family == "ek" else (PARTICLE.get(family, RBP),)
                 for m in names:
                     x = f["values" if family == "replay" else m]
@@ -132,9 +149,9 @@ def collect(workloads=WORKLOADS, directory=OUTPUT):
                     np.count_nonzero(pos[:, 0] > 1),
                     *means[-1, 8:12],
                     np.sum((x[:, -1, 10:12] == 4).all(1)),
-                    means[:, 12].mean(),
-                    np.median(x[:, :, 13]) if m not in EK else "",
-                    means[:, 15].mean(),
+                    means[:, 12].mean() if m not in GRAPH else "",
+                    np.median(x[:, :, 13]) if m in PARTICLE.values() else "",
+                    means[:, 15].mean() if m not in GRAPH else "",
                     *pub,
                 ]
             )
@@ -146,13 +163,14 @@ def collect(workloads=WORKLOADS, directory=OUTPUT):
                         529032 + i,
                         *v,
                         *x[i, -1, 8:12],
-                        x[i, :, 12].mean(),
-                        np.median(x[i, :, 13]) if m not in EK else "",
-                        x[i, :, 15].mean(),
+                        x[i, :, 12].mean() if m not in GRAPH else "",
+                        np.median(x[i, :, 13]) if m in PARTICLE.values() else "",
+                        x[i, :, 15].mean() if m not in GRAPH else "",
                     ]
                 )
             for k, row in enumerate(means, 1):
-                steps.append([*group, k, *row[5:13], row[15]])
+                extra = ("", "") if m in GRAPH else (row[12], row[15])
+                steps.append([*group, k, *row[5:12], *extra])
             print(
                 name,
                 m,
@@ -161,7 +179,7 @@ def collect(workloads=WORKLOADS, directory=OUTPUT):
                 "VA/SP at 40",
                 np.round(means[-1, 8:10], 4),
             )
-        for group in (EK, (GNN, CAP10, RBP)):
+        for group in (EK, (GNN, CAP10, RBP), GRAPH):
             for a, b in combinations(group, 2):
                 if a in runs and b in runs:
                     comparisons.append([name, a, b, len(runs[a]), *paired(runs[a], runs[b])])

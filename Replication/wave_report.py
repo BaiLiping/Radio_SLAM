@@ -316,7 +316,7 @@ def timing(new, clocks):
         [
             "Filter",
             "Position RMSE (m)",
-            "Mean histories",
+            "Mean hypotheses",
             "Median ESS",
             "Python (ms)",
             "Paper (ms)",
@@ -387,6 +387,120 @@ def timing(new, clocks):
     return f
 
 
+def graph_comparison(new):
+    """Separate the effect of future observations from reoptimizing the final graph."""
+    with np.load(DATA / "isam2.npz") as archive:
+        smooth = archive["smoothed"]
+        stats = archive["stats"]
+        seeds = archive["seeds"]
+        fields = archive["stats_columns"].tolist()
+    online, batch = new["isam2"], new["isam2-ba"]
+    n = len(online)
+    series = [online, smooth, batch]
+    labels = ["iSAM2 online", "Final iSAM2 trajectory", "iSAM2 + BA (offline)"]
+    colors = [BLUE, RUST, GREEN]
+    errors = np.stack([per_trial(a)[:, 0] for a in series], axis=1)
+    save_csv(
+        DATA / "isam2_trials.csv",
+        ["seed", "online_rmse_m", "final_isam2_rmse_m", "ba_rmse_m", *fields],
+        [[seed, *err, *row] for seed, err, row in zip(seeds, errors, stats, strict=True)],
+    )
+    save_csv(
+        DATA / "isam2_frames.csv",
+        ["step", "online_position_mae_m", "final_isam2_position_mae_m", "ba_position_mae_m"],
+        [[k, *[a[:, k - 1, 5].mean() for a in series]] for k in T],
+    )
+    with np.load(DATA / "isam2_prior_control.npz") as control:
+        assert control["particle_prior"].item()
+        np.testing.assert_array_equal(control["seeds"], seeds[:10])
+        first = per_trial(online[:10])[:, 0].mean()
+        alt = per_trial(control["online"])[:, 0].mean()
+    with (DATA / "isam2_timing.csv").open() as f:
+        times = np.loadtxt(f, delimiter=",", skiprows=1).mean(0)
+    f = page(
+        5,
+        "Additional comparison",
+        "iSAM2 online and after bundle adjustment",
+        "The same 1,000 trajectories and 40,000 scans. These are additional GTSAM runs. Ge et al. did not benchmark these methods.",
+    )
+    ax = axes(f, [0.09, 0.515, 0.385, 0.193], "Mean absolute position error by scan (m)")
+    bx = axes(f, [0.553, 0.515, 0.382, 0.193], "Effect of the final solve on position RMSE")
+    for a, label, color, style in zip(series, labels, colors, ["-", "-", ":"], strict=True):
+        ax.plot(T, a[:, :, 5].mean(0), color=color, label=label, lw=2.2, ls=style)
+    ax.set_xlim(1, 40)
+    ax.set_xticks([1, 10, 20, 30, 40])
+    ax.set_xlabel("Update", color=GRAY, fontsize=9)
+    ax.set_ylim(bottom=0)
+    # Symmetric log scale resolves changes near zero without hiding the tail.
+    diff = 1000 * (errors[:, 2] - errors[:, 1])
+    bx.scatter(errors[:, 1], diff, color=GREEN, s=10, alpha=0.43, edgecolors="none")
+    bx.set_yscale("symlog", linthresh=0.01)
+    bx.axhline(0, color=GRAY, lw=0.8)
+    bx.set_xlabel("Final iSAM2 RMSE (m)", color=GRAY, fontsize=9)
+    bx.set_ylabel("BA minus final iSAM2 (mm)", color=GRAY, fontsize=9)
+    f.legend(
+        *ax.get_legend_handles_labels(),
+        loc="center left",
+        bbox_to_anchor=(0.05, 0.785),
+        frameon=False,
+        ncol=3,
+        fontsize=10,
+    )
+    rows = []
+    for j, (a, label, color) in enumerate(zip(series, labels, colors, strict=True)):
+        vals = per_trial(a).mean(0)
+        mapping = [f"{v:.3f}" for v in a[:, -1, 8:10].mean(0)] if j != 1 else ["—", "—"]
+        rows.append(
+            (label, color, f"{vals[0]:.6f}", f"{vals[1]:.4f}", f"{vals[2]:.4f}", *mapping)
+        )
+    table(
+        f,
+        0.420,
+        [0.065, 0.418, 0.548, 0.68, 0.808, 0.935],
+        ["Estimate", "Position (m)", "Yaw (°)", "Bias (m)", "VA at 40 (m)", "SP at 40 (m)"],
+        rows,
+        0.041,
+    )
+    text(
+        f,
+        0.06,
+        0.252,
+        "The first three scores are mean trajectory RMSEs. Only the online row uses no future observations. BA refines the same poses and",
+        10.35,
+    )
+    text(
+        f,
+        0.06,
+        0.218,
+        "landmarks with fixed associations. The middle row isolates the trajectory already available at the last iSAM2 update.",
+        10.35,
+    )
+    text(
+        f,
+        0.06,
+        0.173,
+        f"One-core replay took {times[2]:.2f} ms per online scan and {times[4]:.1f} ms extra per 40-scan batch. The solver reached its 50-iteration limit in {int(sum(stats[:, 2] >= 50))} of {n:,} laps.",
+        10.35,
+    )
+    text(
+        f,
+        0.06,
+        0.132,
+        f"iSAM2 allows new candidates after the first scan. For the first ten laps, online RMSE was {first:.3f} m. Using the particle configuration’s",
+        10.35,
+        GRAY,
+    )
+    text(
+        f,
+        0.06,
+        0.098,
+        f"small initial weights and zero later birth mass gave {alt:.3f} m, disallowing new candidate tracks after scan one.",
+        10.35,
+        GRAY,
+    )
+    return f
+
+
 def main():
     new = collect(WORKLOAD, DATA)["waveform"]
     old = read_results({"joint": WORKLOADS["joint"]})["joint"]
@@ -407,16 +521,25 @@ def main():
         pairs,
     )
     clocks = serial(DATA)
-    pages = [environment(), accuracy(new, old), mapping(new), timing(new, clocks)]
+    pages = [
+        environment(),
+        accuracy(new, old),
+        mapping(new),
+        timing(new, clocks),
+        graph_comparison(new),
+    ]
     with PdfPages(
         DATA / "report.pdf", metadata={"Title": "Radio SLAM | OFDM environment rerun"}
     ) as pdf:
         for i, fig in enumerate(pages, 1):
+            fig.texts[1].set_text(f"{i:02}    /    {len(pages):02}")
             fig.canvas.draw()
             for item in fig.texts:
                 box = item.get_window_extent().transformed(fig.transFigure.inverted())
                 if box.x1 > 0.955 or box.x0 < 0.04:
                     print(f"Page {i}: check right edge {box.x1:.3f} {item.get_text()}")
+            if i == 5:
+                fig.savefig(DATA / "isam2.png", dpi=145)
             if i <= 2:
                 fig.savefig(DATA / ("environment.png" if i == 1 else "accuracy.png"), dpi=145)
             pdf.savefig(fig)
