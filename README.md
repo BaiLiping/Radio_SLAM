@@ -15,6 +15,7 @@ and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations. This 
 | Filter | Package | How the map informs the receiver |
 | --- | --- | --- |
 | [`isam2`](radio_slam/isam2/smoother.py) (default) | GTSAM 4.3 | Match unlabelled paths and jointly update the trajectory and map. |
+| [`ba`](radio_slam/bundle.py) (offline) | NumPy and SciPy | Associate paths across the lap and jointly fit every pose and landmark. |
 | [`pmbm`](radio_slam/pmbm_slam/filter.py) | RFS_Filters | Score each receiver particle using up to `max_hypotheses` joint assignment hypotheses (12 in the demo). |
 | [`gnn-pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Keep one highest-weight joint hypothesis per receiver particle. |
 | [`pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
@@ -23,7 +24,7 @@ and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations. This 
 
 ## Ge et al. (2022) replication on our code
 
-[OFDM environment and assumptions](Replication/WAVEFORM.md) · [Rerun report](Replication/outputs/waveform/report.pdf) · [Failure analysis](Replication/outputs/waveform/diagnosis.pdf) · [Accuracy](Replication/outputs/waveform/summary.csv) · [Timing](Replication/outputs/waveform/timing.csv)
+[Compare all eight methods by frame](Replication/outputs/waveform/frame-results.md) · [OFDM environment and assumptions](Replication/WAVEFORM.md) · [Rerun report](Replication/outputs/waveform/report.pdf) · [Failure analysis](Replication/outputs/waveform/diagnosis.pdf) · [Accuracy](Replication/outputs/waveform/summary.csv) · [Timing](Replication/outputs/waveform/timing.csv)
 
 **How our simulation differs.** Our reading of [Equations 3–4](https://research.chalmers.se/publication/529031/file/529031_Fulltext.pdf#page=4)
 and [Section VII-A](https://research.chalmers.se/publication/529031/file/529031_Fulltext.pdf#page=11)
@@ -39,7 +40,7 @@ delay and angle errors around the simulated rays. Detection and clutter are
 sampled separately. The SLAM filters receive unlabelled path estimates and
 their uncertainties, along with the prior and motion controls.
 
-| Method | Trials | Mean position RMSE (m) | Mean time per step (ms) |
+| Method | Trials | Mean position RMSE (m) | Mean time per online step (ms) |
 | --- | ---: | ---: | ---: |
 | EK-PMB, γ = 10 | 1,000 | 0.953 | 8.03 |
 | EK-PMB, γ = 1 | 1,000 | 1.021 | 7.80 |
@@ -47,23 +48,25 @@ their uncertainties, along with the prior and motion controls.
 | GNN-PMB, 1 hypothesis | 10 | 0.856 | 576.41 |
 | RBP-PMBM, up to 10 hypotheses | 10 | 0.816 | 742.71 |
 | RBP-PMBM, up to 20 hypotheses | 10 | 0.816 | 758.08 |
-| iSAM2 online | 1,000 | 0.145 | 30.59 |
-| iSAM2 + bundle adjustment (offline) | 1,000 | 0.068 | After the lap |
+| iSAM2 online | 1,000 | 0.145 | 30.60 |
+| Standalone bundle adjustment (offline) | 1,000 | 0.076 | — |
 
 We computed position RMSE over 40 steps per trial and averaged across
 trials. The particle methods used 2,000 particles with the same ten seeds.
 Hypothesis limits apply per particle. We measured runtime separately on one
 CPU core using the first 40-scan trajectory, including map readout.
 
-**iSAM2 and bundle adjustment** are additional comparisons on the same
-40,000 scans. After scan 40, reading the entire trajectory from iSAM2 gave
-0.067784 m RMSE. The batch solve then gave 0.067782 m and took another
-173 ms per lap on the timing replay. Almost all the improvement over the
-online estimates came from later scans refining earlier poses. Both
-results had the correct final counts of both landmark types on just 32 of
-1,000 laps. [Results and configuration](Replication/WAVEFORM.md#isam2-and-offline-bundle-adjustment)
-· [Per-trial results](Replication/outputs/waveform/isam2_trials.csv)
-· [Timing](Replication/outputs/waveform/isam2_timing.csv)
+**Online iSAM2 and standalone bundle adjustment (BA)** used the same
+40,000 scans. Each method made its own path associations. BA used the
+whole lap and took **58.8 ms per 40-scan solve**, including map readout.
+At frame 1, position RMSE across trials was 0.429 m for iSAM2 and 0.072 m
+for BA. By frame 40, it was 0.068 m for iSAM2 and 0.103 m for BA.
+Both final landmark counts were correct on 32 laps for iSAM2 and 499 for BA.
+
+[Results and configuration](Replication/WAVEFORM.md#isam2-and-offline-bundle-adjustment)
+· [Per-trial results](Replication/outputs/waveform/graph_trials.csv)
+· [iSAM2 timing](Replication/outputs/waveform/isam2_timing.csv)
+· [BA timing](Replication/outputs/waveform/ba_timing.csv)
 
 We retained all trials. For EK-PMBM, the ten highest RMSEs accounted for
 about 40% of the sum across 1,000 trials.
@@ -88,8 +91,8 @@ radio-slam demo --output results/lap --plot
 
 A standard install includes [GTSAM 4.3.0](https://pypi.org/project/gtsam/4.3.0/#files)
 on supported Linux and macOS systems with CPython 3.11–3.14. On Python 3.10
-or systems without GTSAM, select a particle method explicitly, for example
-`radio-slam demo --filter pmbm --output results/pmbm`.
+or systems without GTSAM, select a particle method such as `--filter pmbm`
+or run standalone bundle adjustment with `--filter ba`.
 
 The iSAM2 backend checks whether each path is direct, comes from an
 existing or new landmark, or is clutter. A second matching observation adds a
@@ -97,22 +100,22 @@ landmark to the graph along with both raw measurements. By default the map
 reports it after three matches. Use `--isam2-min-hits 2` for earlier readout.
 The reporting threshold leaves the pose update unchanged.
 
-### Bundle adjustment after iSAM2
+### Standalone bundle adjustment
 
-Run the optional [batch optimizer](radio_slam/isam2/bundle.py) after the
-last scan to refine the trajectory and landmarks together. It keeps
-iSAM2’s associations fixed. Use the online results for real-time decisions.
+Run [bundle adjustment](radio_slam/bundle.py) directly on unlabelled scans
+and motion controls. It uses the receiver prior, builds its own map and fits
+the full trajectory offline. It works without GTSAM or an iSAM2 run.
 
 ```bash
-radio-slam demo --bundle-adjustment --output results/lap-ba --plot
+radio-slam demo --filter ba --output results/lap-ba --plot
 radio-slam replay --config results/lap-ba/config.json --scans results/lap-ba/scans.jsonl \
-  --bundle-adjustment --output results/replayed-ba --plot
+  --filter ba --output results/replayed-ba --plot
 ```
 
-The root of each run contains the original online estimates. The
-`bundle_adjustment/` subdirectory contains the offline estimates and plot.
-In Python, call `adjusted = slam.bundle_adjust()` after the last
-`slam.step(scan)`. [How the solve works](docs/method.md#offline-bundle-adjustment).
+`--bundle-adjustment` is an alias for `--filter ba`. Both commands write the
+offline results directly to the chosen directory. In Python, use
+`BundleAdjustment(config).solve(scans)` to get one estimate per frame.
+[How the solver works](docs/method.md#offline-bundle-adjustment).
 
 ## Compare the 60 GHz indoor survey
 
@@ -163,25 +166,24 @@ errors measure deviations under the assumed process noise and radio updates.
 [Compare all 40 frames side by side](docs/frame-results.md#position-rmse-m)
 or download the [frame statistics](docs/frame-results.csv) and
 [default demo estimates](docs/demo-frames.csv). The [Python simulator](radio_slam/experiments/simulation.py)
-generates 30 laps. All six online methods receive the same scans on each lap.
-**All estimate height** with 2 m initial uncertainty and 0.25 m/√s motion
-noise on each position axis. The dashed iSAM2 + BA curve uses the full
-lap and is scored separately from the six online estimates.
+generates 30 laps. The six online filters and standalone BA use the same
+scans. All estimate height with 2 m initial uncertainty and 0.25 m/√s motion
+noise on each position axis. **iSAM2** reports each estimate as that scan
+arrives. The dashed **BA (offline)** curve uses the entire lap, including
+later observations.
 
 ![Position, height, heading, clock bias, 3D map errors, height uncertainty and correct landmark counts over 40 frames](docs/frame-results.png)
 
-Across the [30 synthetic laps](docs/validation.md), iSAM2 had 0.551 m
-3D position RMSE and 0.341 m height RMSE. The offline result after bundle
-adjustment had **0.313 m** 3D position RMSE and **0.245 m** height RMSE.
-Both reported the correct final landmark counts on all 30 laps. The
-three-hit rule delays first reports.
-At frame 28 each particle method had both counts correct on 28 laps.
-iSAM2 reached 11 correct laps at frame 29 and all 30 at frame 38.
+Across the [30 synthetic laps](docs/validation.md), 3D position RMSE was
+**0.551 m for iSAM2** and **0.319 m for standalone BA**. Height RMSE was
+0.341 m and 0.245 m, respectively. At frame 40, position RMSE was 0.290 m
+for iSAM2 and 0.371 m for BA. Both reported four virtual anchors and four
+scatterers on all 30 laps by frame 38.
 
 Regenerate the tables, plot and CSV files with
 `radio-slam compare --jobs 4 --output results/comparison`. The
 [trial records](docs/trial-frames.csv) include 7,200 online and 1,200 offline estimates.
-Without GTSAM the comparison runs the five particle methods.
+Without GTSAM the comparison runs the five particle methods and standalone BA.
 
 ## Replay a lap
 
@@ -294,8 +296,8 @@ The radio models here account for reflections and receiver clock bias.
 
 | File | Contents |
 | --- | --- |
-| `trajectory.csv` | Frame, timestamp, pose, clock bias and map counts. Only 3D runs include height and its standard deviation. Particle runs include ESS and resampling, BP includes iteration count, and iSAM2 includes path counts by decision. |
-| `estimates.jsonl` | Online estimate and covariance in position, heading, clock order. Position and landmark means have two coordinates in 2D and three in 3D. BP includes probabilities and iSAM2 includes hard associations. |
+| `trajectory.csv` | Frame, timestamp, pose, clock bias and map counts. Only 3D runs include height and its standard deviation. Particle runs include ESS and resampling, BP includes iteration count, and both iSAM2 and BA include path counts by decision. |
+| `estimates.jsonl` | Estimate and covariance in position, heading, clock order. Position and landmark means have two coordinates in 2D and three in 3D. BP includes probabilities. iSAM2 and BA include hard associations. |
 | `particles.npz` | Particle methods only. Pre-resampling particles, weights, log scores, proposal corrections, RFS hypothesis counts (zero for BP) and ancestor indices. An identity row indicates unchanged ancestry. |
 | `config.json` | Filter settings and random seed. |
 | `scans.jsonl`, `metrics.csv` | Demo inputs and separate truth-based scoring. Replays consume the input file directly. |
@@ -310,6 +312,11 @@ or `clutter`), its birth label when applicable, and the number of hits.
 The continuous graph conditions on the selected type and association.
 Reported tracks carry unit weights for those decisions. Particle fields
 are null in JSON and blank in CSV.
+
+For standalone BA, `estimate.bundle_association` and JSON `ba.paths`
+give each row’s assignment (`BS`, `VA`, `SP` or `clutter`). Each landmark
+label refers to its first matched row. BA reports the landmark from its
+third matched scan onward by default.
 
 For BP, `estimate.bp_association` and the JSONL `bp` object describe the
 graph **before** creating or pruning tracks. Rows follow `bp_labels` (JSON

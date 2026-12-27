@@ -68,65 +68,70 @@ def test_table_preserves_source_frame_and_rounded_ties(laps):
         dict(r, frame_id=27, time_s=13.5, position_error_m=x)
         for r, x in zip(
             laps[0][: len(CASES)],
-            (1.1231, 1.1233, 1.124, 1.8, 2.0, 1.9, 0.1)[: len(CASES)],
+            (*[1.1231, 1.1233, 1.124, 1.8, 2.0, 1.9][: len(FILTERS)], 0.1),
             strict=True,
         )
     ]
     assert comparison_table(rows, "position_error_m").splitlines()[-1] == (
         "| 27 | 13.5 | **1.123** | **1.123** | 1.124 | 1.800 | 2.000 |"
-        + (" 1.900 | 0.100 |" if BA in CASES else "")
+        + (" 1.900 |" if "isam2" in FILTERS else "")
+        + " 0.100 |"
     )
 
 
-@pytest.mark.skipif("isam2" not in FILTERS, reason="Bundle adjustment requires GTSAM")
-def test_batch_adjustment_uses_the_completed_online_graph(monkeypatch):
+def test_batch_case_matches_an_independent_solve_without_online_filters(monkeypatch):
+    from dataclasses import replace
+
+    from radio_slam import BundleAdjustment
     from radio_slam.experiments import comparison
-    from radio_slam.model import FILTERS as online_filters
+    from radio_slam.experiments.simulation import simulate
 
-    assert BA not in online_filters
-    instances = []
-    calls = []
+    assert BA == "ba" and BA not in FILTERS
+    assert CASES == (*FILTERS, BA)
 
-    class TraceSLAM(comparison.RadioSLAM):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            instances.append(self)
+    def unexpected_online_solver(*args, **kwargs):
+        pytest.fail("The offline method must run independently of every online filter")
 
-        def bundle_adjust(self):
-            calls.append((self, self.frame_id))
-            return super().bundle_adjust()
-
-    monkeypatch.setattr(comparison, "FILTERS", ("isam2",))
-    monkeypatch.setattr(comparison, "RadioSLAM", TraceSLAM)
+    monkeypatch.setattr(comparison, "FILTERS", ())
+    monkeypatch.setattr(comparison, "RadioSLAM", unexpected_online_solver)
     rows = run_lap((7, 123), frames=8)
-    assert len(instances) == 1
-    assert calls == [(instances[0], 8)]
-    online, adjusted = rows[::2], rows[1::2]
-    assert len(online) == len(adjusted) == 8
-    for a, b in zip(online, adjusted, strict=True):
-        assert (a["case"], b["case"]) == ("isam2", BA)
-        for key in ("seed", "filter_seed", "frame_id", "time_s", "va", "sp"):
-            assert a[key] == b[key]
-    assert not np.isclose(online[0]["height_std_m"], adjusted[0]["height_std_m"])
-    assert not np.isclose(online[0]["position_error_m"], adjusted[0]["position_error_m"])
+    config = demo_config()
+    scans, _ = simulate(config, seed=7, frames=8)
+    standalone = BundleAdjustment(replace(config, filter_name=BA)).solve(scans)
+    assert len(rows) == len(standalone) == 8
+    for row, estimate in zip(rows, standalone, strict=True):
+        assert row["case"] == BA
+        assert row["frame_id"] == estimate.frame_id
+        assert row["time_s"] == estimate.time_s
+        assert row["ess"] is None
+        np.testing.assert_allclose(
+            [row[k] for k in ("x_m", "y_m", "z_m", "heading_rad", "clock_bias_m")],
+            estimate.mean,
+        )
+        assert row["height_std_m"] == pytest.approx(np.sqrt(estimate.covariance[2, 2]))
+        if row["frame_id"] < 3:
+            assert row["va"] == row["sp"] == 0
 
 
-def test_particle_only_comparison_has_no_offline_column(tmp_path, monkeypatch):
+def test_comparison_includes_ba_without_gtsam(tmp_path, monkeypatch):
+    import sys
+
     from radio_slam.experiments import comparison
     from radio_slam.model import PARTICLE_FILTERS
 
+    monkeypatch.setitem(sys.modules, "gtsam", None)
     monkeypatch.setattr(comparison, "FILTERS", PARTICLE_FILTERS)
-    monkeypatch.setattr(comparison, "CASES", PARTICLE_FILTERS)
+    monkeypatch.setattr(comparison, "CASES", (*PARTICLE_FILTERS, BA))
     config = demo_config(
         particles=5, initial_candidates=3, motion_candidates=2, bp_landmark_particles=7
     )
     demo = run_lap((7, 123), frames=2, config=config)
     summary = summarize(run_lap((300, 1300), frames=2, config=config))
-    assert {r["case"] for r in summary} == set(PARTICLE_FILTERS)
+    assert {r["case"] for r in summary} == {*PARTICLE_FILTERS, BA}
     comparison.write_report(tmp_path, summary, demo, 300, 1)
     report = (tmp_path / "frame-results.md").read_text()
     assert "5 online filters" in report
-    assert "iSAM2" not in report and "offline" not in report
+    assert "iSAM2" not in report and "BA (offline)" in report
 
 
 def test_compare_command_writes_separate_demo_and_paired_results(tmp_path, monkeypatch):
@@ -175,7 +180,8 @@ def test_compare_command_writes_separate_demo_and_paired_results(tmp_path, monke
     report = (tmp_path / "frame-results.md").read_text()
     assert "500–501" in report and report.count("| Frame | Time (s) |") == 8
     assert "Height RMSE" in report
-    assert ("iSAM2 + BA (offline)" in report) == (BA in CASES)
+    assert "BA (offline)" in report
+    assert ("| iSAM2 | BA (offline) |" in report) == ("isam2" in FILTERS)
     with pytest.raises(SystemExit):
         main(args)
     assert read_rows("frame-results.csv") == summary

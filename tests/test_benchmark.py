@@ -1,47 +1,63 @@
-"""Check the per-lap benchmark's online and offline iSAM2 rows."""
+"""Check the per-lap benchmark's independent batch estimator."""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from radio_slam import RadioSLAM
+from radio_slam import BundleAdjustment
 from radio_slam.experiments.simulation import demo_config, simulate
 
+ROOT = Path(__file__).resolve().parents[1]
 
-def test_benchmark_adjusts_the_same_graph_and_scores_each_trajectory(monkeypatch):
-    pytest.importorskip("gtsam")
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+
+def test_benchmark_offers_ba_without_gtsam():
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            """
+import sys
+sys.modules["gtsam"] = None
+from scripts import benchmark
+from radio_slam.experiments.simulation import simulate
+assert "isam2" not in benchmark.CASES
+assert "ba" in benchmark.CASES
+benchmark.CASES = ("motion", "ba")
+benchmark.simulate = lambda config, seed: simulate(config, seed=seed, frames=5)
+assert [r["case"] for r in benchmark.trial(300)] == ["motion", "ba"]
+""",
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+
+
+def test_standalone_ba_uses_unlabelled_scans_and_scores_its_own_solution(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT))
     from scripts import benchmark
 
-    assert benchmark.CASES[-2:] == ("isam2", "isam2-ba")
-    # Skip unrelated particle experiments and track the actual session used.
-    monkeypatch.setattr(benchmark, "CASES", ("motion", "isam2", "isam2-ba"))
-    sessions, online, adjusted = [], [], []
+    assert benchmark.CASES.count("ba") == 1
+    monkeypatch.setattr(benchmark, "CASES", ("motion", "ba"))
+    monkeypatch.setattr(benchmark, "RadioSLAM", lambda *a, **k: pytest.fail("Online solver"))
+    original = BundleAdjustment.solve
+    scans, truth = simulate(demo_config(), seed=300)
+    estimates = []
 
-    class RecordingSLAM(RadioSLAM):
-        def step(self, scan):
-            if not sessions:
-                sessions.append(self)
-            assert self is sessions[0]
-            online.append(super().step(scan))
-            return online[-1]
+    def record(self, inputs):
+        for a, b in zip(inputs, scans, strict=True):
+            np.testing.assert_array_equal(a.measurements, b.measurements)
+        estimates.extend(original(self, inputs))
+        return estimates
 
-        def bundle_adjust(self):
-            assert self is sessions[0] and len(online) == 40
-            adjusted.extend(super().bundle_adjust())
-            return adjusted
-
-    monkeypatch.setattr(benchmark, "RadioSLAM", RecordingSLAM)
-    rows = benchmark.trial(300)
-    assert tuple(row["case"] for row in rows) == benchmark.CASES
-    _, truth = simulate(demo_config(), seed=300)
-    for row, estimates in zip(rows[1:], (online, adjusted), strict=True):
-        assert len(estimates) == 40
-        errors = [e.mean[:3] - truth.states[e.frame_id][:3] for e in estimates]
-        expected = np.sqrt(np.mean(np.sum(np.square(errors), axis=1)))
-        assert row["position_m"] == pytest.approx(expected)
-        assert row["first_ess"] is row["mean_ess"] is None
-    assert rows[1]["position_m"] != pytest.approx(rows[2]["position_m"])
-    for before, after in zip(online, adjusted, strict=True):
-        assert {t.label for t in before.landmarks} == {t.label for t in after.landmarks}
+    monkeypatch.setattr(BundleAdjustment, "solve", record)
+    motion, batch = benchmark.trial(300)
+    assert (motion["case"], batch["case"]) == ("motion", "ba")
+    assert len(estimates) == 40
+    errors = [e.mean[:3] - truth.states[e.frame_id][:3] for e in estimates]
+    expected = np.sqrt(np.mean(np.sum(np.square(errors), axis=1)))
+    assert batch["position_m"] == pytest.approx(expected)
+    assert batch["first_ess"] is batch["mean_ess"] is None

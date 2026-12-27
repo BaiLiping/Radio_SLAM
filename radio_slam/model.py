@@ -106,8 +106,8 @@ class Config:
             raise ValueError("motion_candidates must be a positive integer")
         if not any(self.initial_std) and not any(self.process_std):
             raise ValueError("Specify uncertainty in the prior or motion")
-        if self.filter_name not in FILTERS:
-            raise ValueError(f"Choose one of {', '.join(FILTERS)}")
+        if self.filter_name not in (*FILTERS, "ba"):
+            raise ValueError(f"Choose one of {', '.join((*FILTERS, 'ba'))}")
         if type(self.isam2_min_hits) is not int or self.isam2_min_hits < 2:
             raise ValueError("isam2_min_hits must be an integer of at least two")
         if type(self.bp_landmark_particles) is not int or self.bp_landmark_particles < 2:
@@ -227,7 +227,7 @@ class Landmark:
 
 @dataclass(frozen=True)
 class PathMatch:
-    """iSAM2 decision for one input row. Labels originate at the first observation."""
+    """Association decision for one input row. Labels originate at the first observation."""
 
     kind: str  # BS, VA, SP, new or clutter
     label: tuple[int, int] | None = None
@@ -236,7 +236,7 @@ class PathMatch:
 
 @dataclass(frozen=True)
 class Estimate:
-    """Online posterior. Only particle methods have samples and ancestry."""
+    """Estimate at one source frame. Only particle methods have samples and ancestry."""
 
     frame_id: int
     time_s: float
@@ -255,3 +255,4 @@ class Estimate:
     bp_labels: tuple[tuple[int, int] | None, ...] = ()
     bp_association: "Association | None" = None
     isam2_association: tuple[PathMatch, ...] | None = None
+    bundle_association: tuple[PathMatch, ...] | None = None

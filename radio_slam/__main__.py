@@ -43,6 +43,9 @@ def run(args):
             yaw_std_deg=args.yaw_std_deg,
         )
         return
+    if args.plot:
+        from .experiments.plot import plot_results
+
     overrides = {
         key: getattr(args, key)
         for key in (
@@ -56,7 +59,7 @@ def run(args):
     if args.filter is not None:
         overrides["filter_name"] = args.filter
     if args.command == "demo":
-        from .experiments.simulation import demo_config, simulate
+        from .experiments.simulation import demo_config, score, simulate
 
         config = demo_config(
             particles=args.particles,
@@ -66,55 +69,39 @@ def run(args):
             **overrides,
         )
         seed = args.filter_seed
+        scans, reference = simulate(config, seed=args.seed, frames=args.frames)
     else:
         config, seed = read_config(args.config)
         config = replace(config, **overrides)
-
-    if args.bundle_adjustment and config.filter_name != "isam2":
-        raise ValueError("--bundle-adjustment requires --filter isam2")
-    plot_results = None
-    if args.plot:
-        from .experiments.plot import plot_results
-
-    if args.command == "demo":
-        scans, reference = simulate(config, seed=args.seed, frames=args.frames)
-    else:
         scans = read_scans(args.scans)
         reference = None
 
-    slam = RadioSLAM(config, seed=seed)
-    estimates = [slam.step(scan) for scan in scans]
+    if config.filter_name == "ba":
+        from radio_slam import BundleAdjustment
+
+        estimates = BundleAdjustment(config).solve(scans)
+    else:
+        slam = RadioSLAM(config, seed=seed)
+        estimates = [slam.step(scan) for scan in scans]
     if not estimates:
         raise ValueError("The input contains no scans")
     output.mkdir(parents=True, exist_ok=True)
-    if reference is not None:
-        write_jsonl(output / "scans.jsonl", map(scan_record, scans))
-    _save_pass(output, config, seed, estimates, reference, plot_results)
-    if args.bundle_adjustment:
-        adjusted = slam.bundle_adjust()
-        offline = output / "bundle_adjustment"
-        offline.mkdir()
-        _save_pass(offline, config, seed, adjusted, reference, plot_results, offline=True)
-
-
-def _save_pass(output, config, seed, estimates, reference, plot_results, *, offline=False):
     save_results(output, config, seed, estimates)
+
     final = estimates[-1]
-    method = (
-        "GTSAM iSAM2 | discrete MAP association"
-        if final.isam2_association is not None
-        else f"{config.filter_name} | {config.particles} particles"
-    )
-    if offline:
-        method = "Offline bundle adjustment | fixed iSAM2 associations"
+    if config.filter_name == "ba":
+        method = "Offline bundle adjustment"
+    elif final.isam2_association is not None:
+        method = "GTSAM iSAM2 | discrete MAP association"
+    else:
+        method = f"{config.filter_name} | {config.particles} particles"
     print(
         f"{method} | {len(estimates)} scans "
         f"| frames {estimates[0].frame_id}..{final.frame_id} | {len(final.landmarks)} final landmarks"
     )
     metrics = None
     if reference is not None:
-        from .experiments.simulation import score
-
+        write_jsonl(output / "scans.jsonl", map(scan_record, scans))
         metrics = score(estimates, reference)
         write_csv(output / "metrics.csv", metrics)
         for key, name, unit in (
@@ -126,24 +113,22 @@ def _save_pass(output, config, seed, estimates, reference, plot_results, *, offl
             rmse = np.sqrt(np.mean([row[key] ** 2 for row in metrics]))
             print(f"{name} RMSE {rmse:.3f} {unit}")
     if not all(e.converged for e in estimates):
-        print(
-            f"Warning: {config.filter_name} association reached its iteration limit. See trajectory.csv."
-        )
-    if plot_results is not None:
-        plot_results(
-            output / "overview.png", config, estimates, reference, metrics, offline=offline
-        )
+        if config.filter_name == "ba":
+            print("Warning: Bundle adjustment did not converge. See trajectory.csv.")
+        else:
+            print(
+                f"Warning: {config.filter_name} association reached its iteration limit. See trajectory.csv."
+            )
+    if args.plot:
+        plot_results(output / "overview.png", config, estimates, reference, metrics)
     print(f"Results saved in {output}")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    methods = sorted(FILTERS, key=lambda name: name != Config.filter_name)
+    methods = sorted((*FILTERS, "ba"), key=lambda name: name != Config.filter_name)
     demo = commands.add_parser("demo", help="Run the synthetic one-lap example")
-    demo.add_argument(
-        "--filter", choices=methods, help=f"SLAM method (default {Config.filter_name})"
-    )
     demo.add_argument(
         "--particles", type=int, default=64, help="Receiver particles for RFS and BP"
     )
@@ -214,16 +199,23 @@ def main(argv=None):
         "--config", type=Path, required=True, help="JSON with config and filter_seed"
     )
     replay.add_argument("--scans", type=Path, required=True, help="One JSON record per scan")
-    replay.add_argument(
-        "--filter",
-        choices=methods,
-        help=f"Override config.filter_name (defaults to {Config.filter_name} if omitted from JSON)",
-    )
     for command in (demo, replay):
-        command.add_argument(
+        selection = command.add_mutually_exclusive_group()
+        selection.add_argument(
+            "--filter",
+            choices=methods,
+            help=(
+                f"SLAM method (default {Config.filter_name})"
+                if command is demo
+                else f"Override config.filter_name (default {Config.filter_name} if omitted from JSON)"
+            ),
+        )
+        selection.add_argument(
             "--bundle-adjustment",
-            action="store_true",
-            help="After iSAM2, save offline estimates with fixed associations in bundle_adjustment/",
+            dest="filter",
+            action="store_const",
+            const="ba",
+            help="Solve all scans together with offline bundle adjustment (alias for --filter ba)",
         )
         command.add_argument(
             "--isam2-min-hits",

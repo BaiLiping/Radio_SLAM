@@ -2,10 +2,11 @@
 
 [Run a lap](../README.md) · [Source guide](../radio_slam/README.md) · [Validation](validation.md)
 
-[RadioSLAM.step](../radio_slam/slam.py) processes one unlabelled scan at
-a time. Each path can be direct, a return from one existing landmark, a
-first detection or clutter. Reobserved landmarks can correct the receiver
-pose even when the direct path is missing.
+The online filters process one unlabelled scan at a time through
+[`RadioSLAM.step`](../radio_slam/slam.py). The offline solver processes
+a complete sequence through [`BundleAdjustment.solve`](../radio_slam/bundle.py).
+Reobserved landmarks can correct the receiver pose even when the direct
+path is missing.
 
 This page describes the 3D model. The [indoor experiment](indoor.md)
 restricts the geometry to a plane and uses forward and lateral controls.
@@ -20,6 +21,9 @@ restricts the geometry to a plane and uses forward and lateral controls.
 * **[GTSAM iSAM2](#gtsam-isam2)** maintains one joint graph over the receiver
   states and static landmark positions. A discrete assignment selects the
   measurements used by the continuous solver at each scan.
+* **[Offline bundle adjustment](#offline-bundle-adjustment)** makes its own
+  path assignments across the sequence and jointly fits the receiver
+  trajectory and static map. It runs independently of iSAM2 and GTSAM.
 
 ## Which package does what
 
@@ -36,6 +40,7 @@ two angle pairs and the receiver clock bias.
 | [Geometry](../radio_slam/shared/geometry.py) and [likelihoods](../radio_slam/shared/likelihoods.py) | `spherical`, `wrap`, `linearized_update` | Physical path lengths, two angle pairs, analytic landmark derivatives, first-return fitting. |
 | [PMBM and GNN-PMB](../radio_slam/pmbm_slam/association.py) | `make_filter`, `PMBM.children`, `PMBM.prune` | Supply local alternatives and recover the scan normalizer across particles. |
 | [PMB](../radio_slam/pmbm_slam/association.py) | `PMB.belief_propagation`, `PMB.tomb` | Score the Bethe approximation and preserve type probabilities through moment matching. |
+| [Bundle adjustment](../radio_slam/bundle.py) | NumPy and SciPy Cholesky solves | Select direct paths, group repeated returns and fit all poses and landmarks together. |
 | [Readout](../radio_slam/pmbm_slam/tracks.py) and [scoring](../radio_slam/experiments/simulation.py) | `moment_match`, `calculate_gospa(dimensions=3)` | Aggregate by birth label and type, score the two landmark types separately. |
 
 The [BP adapter](../radio_slam/bp_slam/filter.py) calls the point-target association
@@ -316,35 +321,82 @@ map for frame k use only observations through k. The comparison scores
 those online snapshots. The `converged` field indicates completion of
 the discrete assignment, with no iterative BP limit for iSAM2.
 
-### Offline bundle adjustment
+## Offline bundle adjustment
 
-After processing the scans, `RadioSLAM.bundle_adjust()` returns a new
-list of estimates in scan order. It reads iSAM2’s accepted nonlinear graph
-and its current estimate of **all** graph variables. The graph already
-contains the prior, motion factors, landmark priors and original accepted
-radio measurements, including each confirmed landmark’s first return.
+[`BundleAdjustment`](../radio_slam/bundle.py) takes a receiver prior, a
+known base station and a sequence of unlabelled [`Scan` records](../radio_slam/model.py).
+It estimates its own trajectory, path associations, landmark types and
+positions. The following example uses the same inputs as the synthetic demo.
 
-The [batch solve](../radio_slam/isam2/bundle.py) uses GTSAM
-Levenberg–Marquardt to minimize the sum of squared, covariance-weighted
-factor residuals jointly over all free receiver coordinates and static
-landmarks. It uses up to 50 iterations with relative and absolute cost
-tolerances of 1e-8 and 1e-9. A nonfinite or increasing objective raises an
-error. `slam.smoother.bundle_stats` records the initial and final graph
-costs and iteration count until the next scan. Hitting the iteration
-limit can leave a partially refined estimate.
+```python
+from radio_slam import BundleAdjustment
+from radio_slam.experiments.simulation import demo_config, simulate
 
-The optimizer keeps discrete path assignments and landmark types fixed.
-Each frame reports only the labels eligible at that frame. A label’s
-coordinates and covariance come from the full batch solution. The pose
-covariance projects the joint marginal through the same deterministic
-coordinate constraints as the online solver. The batch call leaves the
-incremental graph and previously returned online estimates unchanged.
+config = demo_config(filter_name="ba")
+scans, _ = simulate(config, seed=7, frames=40)
+solver = BundleAdjustment(config, min_hits=3)
+estimates = solver.solve(scans)
+print(estimates[-1].mean, solver.stats)
+```
 
-There are two distinct effects. iSAM2 has already smoothed earlier poses
-by the last update. A batch solve can refine that completed trajectory
-further. Comparing against the poses frozen at each scan measures both
-effects. [The waveform benchmark](../Replication/WAVEFORM.md#isam2-and-offline-bundle-adjustment)
-records all three trajectories so the additional effect can be measured.
+For `demo` and `replay`, select `--filter ba` or its alias
+`--bundle-adjustment`. In either 2D or 3D, frame IDs and timestamps must
+increase. The first timestamp may equal the prior time. Each scan supplies
+the controls for the preceding interval. A scan can supply one covariance
+for all paths or one per path. Otherwise BA uses the diagonal variances
+from `measurement_std`.
+
+### Association and initialization
+
+1. Propagate the receiver using the controls. At each scan, select at most
+   one direct path by gated Gaussian likelihood, accounting for the odds
+   of detection and the clutter density. Fit a preliminary trajectory
+   from the accepted direct paths and motion constraints.
+2. Use the other observations to propose virtual anchors and scattering
+   points by inverse geometry. Test each candidate across the sequence
+   using pose uncertainty, measurement covariance and the SP visibility
+   radius. Each frame contributes the largest positive value of
+   `gate − d²`, where `d²` is the squared Mahalanobis distance.
+3. Greedily select the highest-scoring candidate supported by at least
+   `min_hits` distinct scans and remove its matched observations from
+   competition. Repeat until no candidate qualifies. Each observation
+   contributes to at most one source. Unused rows are labelled clutter.
+
+### Joint fit and reporting
+
+The unknowns are standardized perturbations of the initial state and
+motion increments, plus landmark offsets from the station scaled by
+`prior_std` for their types. Integrating the controls reconstructs the
+poses. Zero standard deviations impose exact constraints. With these
+unknowns collected in **x**, the objective is
+
+```text
+½ ‖x‖² + ½ Σᵢ ‖Lᵢ⁻¹ (hᵢ(x) − zᵢ)‖²,    Lᵢ Lᵢᵀ = Rᵢ.
+```
+
+The sum includes each assigned observation once, with wrapped azimuth
+errors. The direct-path fit initializes the joint solve. Damped Gauss–Newton
+uses analytic derivatives and rejects steps with invalid geometry or higher
+cost. `solver.stats` records the starting cost, final cost, number of
+accepted steps and convergence flag for this joint fit. Each estimate
+shares that flag. If the solve exhausts 50 iterations or fails to find
+an acceptable step before meeting a stopping tolerance, it returns the
+last accepted solution with `converged=False`.
+
+`solve` returns one `Estimate` per scan in input order. Its
+`bundle_association` identifies the source of each input row, also saved
+as `ba.paths` in `estimates.jsonl`. A landmark appears in the reported
+map from its third assigned observation onward by default. The Python
+argument `min_hits` controls both track selection and reporting, with a
+minimum of two. Later scans can refine even the first pose and the
+coordinates of already reported landmarks.
+
+The final fit holds assignments and types fixed. A wrong match can affect
+the entire trajectory. Covariances come from the inverse linearized normal
+matrix projected into pose and landmark coordinates, conditional on those
+choices. The dense solve and comparison of candidates across scans can be
+costly for long sequences. The [frame comparison](frame-results.md) labels
+BA separately because it has access to future scans.
 
 ## Receiver proposals and resampling
 

@@ -11,7 +11,7 @@ and a yaw rate of π/10 rad/s. One nominal turn therefore takes 20 s or
 The [simulator](../radio_slam/experiments/simulation.py) adds process noise on all five
 receiver coordinates and creates unlabelled paths with independent missed
 detections and clutter. Zero commanded climb still produces a varying
-height. All six online methods use 2 m prior standard deviation on each position
+height. All seven methods use 2 m prior standard deviation on each position
 coordinate and 0.25 m/√s process noise on each axis. The measurement
 standard deviations are 0.2 m and 0.015 rad for each of the four angles.
 
@@ -38,12 +38,13 @@ candidates. iSAM2 uses a discrete MAP assignment and incremental smoothing
 without particle sampling. Online scores use each estimate as it stood at
 the end of its scan.
 
-The **iSAM2 + BA (offline)** row uses the same iSAM2 session after all 40
-scans. [Bundle adjustment](../radio_slam/isam2/bundle.py) jointly refines
-the receiver trajectory and landmarks with the accepted associations fixed.
-Future observations can improve earlier poses and landmark coordinates.
-Each frame retains the labels that iSAM2 had reported by that frame. This
-preserves the three-hit reporting rule and the original landmark counts.
+**BA (offline)** uses a separate [bundle adjustment solver](../radio_slam/bundle.py).
+It starts from
+the same prior, controls and 40 unlabelled scans, makes its own associations
+and jointly estimates the receiver trajectory and landmarks. Each landmark
+enters the reported map on its third assigned observation. Its coordinates
+and the pose estimates can use observations from later in the lap.
+The solver runs independently of iSAM2 and works without GTSAM.
 
 Position, height, heading and clock entries are root mean squared errors over
 1,200 estimates. Position includes all three axes. Height isolates the
@@ -67,11 +68,11 @@ scatterers. Correct counts alone do not guarantee accurate locations.
 | BP-EKF | 1.036 | 0.780 | 0.361 | 0.554 | 3.277 | 1.885 | 29/30 |
 | BP-PF | 1.177 | 0.869 | 0.385 | 0.638 | 3.581 | 2.101 | 29/30 |
 | iSAM2 | 0.551 | 0.341 | 0.280 | 0.336 | 0.965 | 0.741 | 30/30 |
-| iSAM2 + BA (offline) | 0.313 | 0.245 | 0.200 | 0.125 | 0.965 | 0.741 | 30/30 |
+| BA (offline) | 0.319 | 0.245 | 0.200 | 0.134 | 0.965 | 0.759 | 30/30 |
 
-Bundle adjustment reduced the trajectory position RMSE on all 30 laps.
-The final map scores changed by less than 0.00001 m in aggregate. At the
-last scan, online iSAM2 had already processed the whole lap.
+BA had lower position RMSE than online iSAM2 on all 30 laps. Both methods
+reported the correct final counts on every lap. Their final VA scores
+were within 0.001 m of each other. iSAM2 had 0.018 m lower final SP error.
 
 The five particle methods reported one fewer virtual anchor on seed 302.
 PMBM, GNN-PMB and PMB also reported one fewer scatterer on seed 323.
@@ -82,8 +83,8 @@ and other layouts would be needed to assess field performance.
 
 ### Comparing the same source frame
 
-[The frame tables](frame-results.md) show six online methods and the
-offline iSAM2 refinement on each scan.
+[The frame tables](frame-results.md) show the six online methods alongside
+the independent offline BA estimates on each scan.
 For each metric, square each lap's error at frame i, average those 30
 squares and then take the square root. A row at frame i covers that single
 frame. The [full trial CSV](trial-frames.csv) contains 8,400 individual
@@ -95,7 +96,7 @@ All 8,400 estimates have positive height variance. The frame statistic
 `height_rms_std_m` is the square root of the mean reported variance,
 while `height_rmse_m` measures actual error. Across all frames and laps,
 iSAM2 reported 0.399 m RMS height uncertainty against 0.341 m measured
-height RMSE. Offline bundle adjustment reported 0.239 m against 0.245 m.
+height RMSE. BA reported 0.239 m against 0.245 m.
 The five particle methods reported 0.299–0.315 m against
 0.742–0.869 m measured error. These gaps suggest that the particle
 estimates understate vertical uncertainty on this experiment.
@@ -106,19 +107,20 @@ first entered the 50 m visibility radius at frame 27 in 19 laps and frame
 28 in the other 11. Each particle method had both counts correct in 17 laps
 at frame 27 and 28 laps at frame 28. With its three-hit reporting rule,
 iSAM2 first reported both counts correctly in 11 laps at frame 29,
-23 laps at frame 30 and all 30 laps at frame 38. Visibility was checked
-from the reference trajectory after estimation.
+23 laps at frame 30 and all 30 laps at frame 38. BA reported both counts
+correctly in 10, 22 and 30 laps at those same frames. Visibility was
+checked from the reference trajectory after estimation.
 
-### What the iSAM2 checks cover
+### What the iSAM2 and BA checks cover
 
 The [GTSAM checks](../tests/test_isam2.py) compare max-product assignments
 with exhaustive enumeration, verify analytic Jacobians with finite
 differences and check a known Gaussian posterior with correlated radio
 noise. They also test a revisited scatterer without a direct path and
 independently permute measurement rows along with their covariances.
-The [benchmark test](../tests/test_benchmark.py) checks that the two
-iSAM2 rows use the same session, score their respective trajectories,
-and report the same landmark labels at every frame.
+
+The [benchmark tests](../tests/test_benchmark.py) run BA without GTSAM
+and independently check its trajectory score.
 
 Reshuffling all scans in seeds 300–329 preserved the inferred matches for
 all 7,306 input paths after accounting for the new birth row indices.

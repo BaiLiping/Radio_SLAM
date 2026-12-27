@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from radio_slam import RadioSLAM
+from radio_slam import BundleAdjustment, RadioSLAM
 from radio_slam.experiments.comparison import BA, NAMES
 from radio_slam.experiments.comparison import CASES as COMPARISON_CASES
 from radio_slam.experiments.simulation import demo_config, score, simulate
@@ -27,7 +27,8 @@ def trial(seed):
     runs = {}
     for name in CASES[1:]:
         if name == BA:
-            continue  # This is a second readout of the existing iSAM2 session.
+            runs[name] = BundleAdjustment(replace(config, filter_name=BA)).solve(scans)
+            continue
         if name == "direct":
             cfg = replace(
                 config,
@@ -42,8 +43,6 @@ def trial(seed):
             cfg = replace(config, filter_name=name)
         slam = RadioSLAM(cfg, seed=seed + 1000)
         runs[name] = [slam.step(scan) for scan in scans]
-        if name == "isam2":
-            runs[BA] = slam.bundle_adjust()
 
     # Integrate the same controls from the same prior mean, without updates.
     x = np.asarray(config.initial_mean)

@@ -1,5 +1,6 @@
-"""Simultaneous radio localization and mapping with RFS, BP and GTSAM."""
+"""Radio SLAM with RFS filters, BP, iSAM2 and standalone bundle adjustment."""
 
+from .bundle import BundleAdjustment
 from .model import (
     BP_FILTERS,
     FILTERS,
@@ -26,6 +27,7 @@ __all__ = [
     "Mode",
     "PathMatch",
     "RadioSLAM",
+    "BundleAdjustment",
     "Scan",
     "available_filters",
 ]

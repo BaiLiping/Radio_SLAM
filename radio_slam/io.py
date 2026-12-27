@@ -129,6 +129,8 @@ def estimate_record(e):
         )
     if e.isam2_association is not None:
         record["isam2"] = dict(paths=[asdict(path) for path in e.isam2_association])
+    if e.bundle_association is not None:
+        record["ba"] = dict(paths=[asdict(path) for path in e.bundle_association])
     return record
 
 
@@ -160,8 +162,10 @@ def save_results(output, config, seed, estimates):
         )
         if e.bp_association is not None:
             rows[-1]["bp_iterations"] = e.bp_association.iterations
-        if e.isam2_association is not None:
-            paths = e.isam2_association
+        paths = (
+            e.bundle_association if e.bundle_association is not None else e.isam2_association
+        )
+        if paths is not None:
             rows[-1].update(
                 direct=sum(p.kind == "BS" for p in paths),
                 matched=sum(p.kind in ("SP", "VA") for p in paths),

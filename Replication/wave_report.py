@@ -328,7 +328,7 @@ def timing(new, clocks):
         f,
         0.06,
         0.47,
-        "The numbers in parentheses are per-particle history caps. GNN-PMB keeps one history. ESS is the effective particle count out of 2,000.",
+        "Parentheses give the hypothesis limit per particle. GNN-PMB keeps one. ESS is the effective particle count out of 2,000.",
         10.2,
         GRAY,
     )
@@ -387,115 +387,177 @@ def timing(new, clocks):
     return f
 
 
+def frame_comparison(new, directory=DATA):
+    """Report each timestamp separately, keeping all trials for each method."""
+    methods = (*EK, GNN, CAP10, RBP, "isam2", "ba")
+    metrics = {
+        "position_rmse_m": "Position RMSE (m)",
+        "heading_rmse_deg": "Heading RMSE (°)",
+        "clock_rmse_m": "Clock bias RMSE (m)",
+        "va_gospa_m": "Mean VA GOSPA (m)",
+        "sp_gospa_m": "Mean SP GOSPA (m)",
+        "both_counts_correct": "Laps with both landmark counts correct",
+    }
+    values = {}
+    rows = []
+    for step in T:
+        for method in methods:
+            a = new[method][:, step - 1]
+            rmse = np.sqrt(np.mean(a[:, 5:8] ** 2, axis=0))
+            correct = np.sum((a[:, 10:12] == 4).all(axis=1))
+            scores = [*rmse, *a[:, 8:10].mean(0), correct]
+            values[step, method] = scores
+            rows.append([step, method, len(a), *scores])
+    save_csv(directory / "frame-results.csv", ["frame", "method", "trials", *metrics], rows)
+    labels = [LABELS[m] for m in methods]
+    lines = [
+        "# OFDM replication by frame",
+        "",
+        "Each row compares the same frame of a 40-scan lap. The EK methods, online iSAM2 "
+        "and standalone bundle adjustment (BA) use all 1,000 laps. The three particle "
+        "methods use the first ten. Parentheses give the hypothesis limit per particle.",
+        "",
+        "Online methods use observations through the indicated frame. **BA uses all 40 scans** "
+        "to associate paths and jointly fit the trajectory and map. Its map reports each "
+        "landmark starting at its third matched scan.",
+        "",
+        "[Frame statistics (CSV)](frame-results.csv) · [Mean absolute errors](curves.csv) · "
+        "[Trajectory scores](trials.csv) · [Experiment settings](../../WAVEFORM.md)",
+        "",
+        "![Online iSAM2 and standalone BA on the same OFDM scans](graph_comparison.png)",
+        "",
+        "The receiver metrics are root mean squares over trials at each frame. "
+        "The [main table](../../../README.md#ge-et-al-2022-replication-on-our-code) "
+        "averages the 40-frame RMSE of each trajectory. Map scores are mean GOSPA "
+        "against four virtual anchors and four scatterers.",
+        "",
+    ]
+    for j, title in enumerate(metrics.values()):
+        lines += [
+            f"<details><summary>{title}</summary>" if j else f"## {title}",
+            "",
+            "| Frame | " + " | ".join(labels) + " |",
+            "|" + " ---: |" * (1 + len(methods)),
+        ]
+        for step in T:
+            row = []
+            for method in methods:
+                score = values[step, method][j]
+                row.append(
+                    f"{score}/{len(new[method])}" if j == len(metrics) - 1 else f"{score:.3f}"
+                )
+            lines.append(f"| {step} | " + " | ".join(row) + " |")
+        lines.append("")
+        if j:
+            lines += ["</details>", ""]
+    (directory / "frame-results.md").write_text("\n".join(lines), encoding="utf-8")
+
+
 def graph_comparison(new):
-    """Separate the effect of future observations from reoptimizing the final graph."""
-    with np.load(DATA / "isam2.npz") as archive:
-        smooth = archive["smoothed"]
+    """Compare independent estimates from the same unlabelled observations."""
+    with np.load(DATA / "ba.npz") as archive:
         stats = archive["stats"]
         seeds = archive["seeds"]
         fields = archive["stats_columns"].tolist()
-    online, batch = new["isam2"], new["isam2-ba"]
-    n = len(online)
-    series = [online, smooth, batch]
-    labels = ["iSAM2 online", "Final iSAM2 trajectory", "iSAM2 + BA (offline)"]
-    colors = [BLUE, RUST, GREEN]
-    errors = np.stack([per_trial(a)[:, 0] for a in series], axis=1)
+    methods = ("isam2", "ba")
+    colors = [BLUE, GREEN]
+    errors = np.stack([per_trial(new[m])[:, 0] for m in methods], axis=1)
     save_csv(
-        DATA / "isam2_trials.csv",
-        ["seed", "online_rmse_m", "final_isam2_rmse_m", "ba_rmse_m", *fields],
+        DATA / "graph_trials.csv",
+        ["seed", "isam2_rmse_m", "ba_rmse_m", *["ba_" + k for k in fields]],
         [[seed, *err, *row] for seed, err, row in zip(seeds, errors, stats, strict=True)],
     )
-    save_csv(
-        DATA / "isam2_frames.csv",
-        ["step", "online_position_mae_m", "final_isam2_position_mae_m", "ba_position_mae_m"],
-        [[k, *[a[:, k - 1, 5].mean() for a in series]] for k in T],
-    )
-    with np.load(DATA / "isam2_prior_control.npz") as control:
-        assert control["particle_prior"].item()
-        np.testing.assert_array_equal(control["seeds"], seeds[:10])
-        first = per_trial(online[:10])[:, 0].mean()
-        alt = per_trial(control["online"])[:, 0].mean()
-    with (DATA / "isam2_timing.csv").open() as f:
-        times = np.loadtxt(f, delimiter=",", skiprows=1).mean(0)
+    times = {
+        m: np.loadtxt(DATA / f"{m}_timing.csv", delimiter=",", skiprows=1).mean(0)
+        for m in methods
+    }
     f = page(
         5,
         "Additional comparison",
-        "iSAM2 online and after bundle adjustment",
-        "The same 1,000 trajectories and 40,000 scans. These are additional GTSAM runs. Ge et al. did not benchmark these methods.",
+        "Online iSAM2 and standalone bundle adjustment",
+        "The two methods start from the same receiver prior and unlabelled scans. Each computes its own associations on all 1,000 laps.",
     )
-    ax = axes(f, [0.09, 0.515, 0.385, 0.193], "Mean absolute position error by scan (m)")
-    bx = axes(f, [0.553, 0.515, 0.382, 0.193], "Effect of the final solve on position RMSE")
-    for a, label, color, style in zip(series, labels, colors, ["-", "-", ":"], strict=True):
-        ax.plot(T, a[:, :, 5].mean(0), color=color, label=label, lw=2.2, ls=style)
-    ax.set_xlim(1, 40)
-    ax.set_xticks([1, 10, 20, 30, 40])
-    ax.set_xlabel("Update", color=GRAY, fontsize=9)
-    ax.set_ylim(bottom=0)
-    # Symmetric log scale resolves changes near zero without hiding the tail.
-    diff = 1000 * (errors[:, 2] - errors[:, 1])
-    bx.scatter(errors[:, 1], diff, color=GREEN, s=10, alpha=0.43, edgecolors="none")
-    bx.set_yscale("symlog", linthresh=0.01)
-    bx.axhline(0, color=GRAY, lw=0.8)
-    bx.set_xlabel("Final iSAM2 RMSE (m)", color=GRAY, fontsize=9)
-    bx.set_ylabel("BA minus final iSAM2 (mm)", color=GRAY, fontsize=9)
+    plots = [
+        axes(f, [0.09, 0.515, 0.385, 0.193], "Position RMSE by frame (m)"),
+        axes(f, [0.553, 0.515, 0.382, 0.193], "Laps with four VAs and four SPs reported (%)"),
+    ]
+    rows = []
+    for m, color, style in zip(methods, colors, ["-", "--"], strict=True):
+        a = new[m]
+        position = np.sqrt(np.mean(a[:, :, 5] ** 2, axis=0))
+        correct = (a[:, :, 10:12] == 4).all(axis=2)
+        for ax, y in zip(plots, (position, 100 * correct.mean(0)), strict=True):
+            ax.plot(T, y, color=color, label=LABELS[m], lw=2.2, ls=style)
+        vals = [*per_trial(a).mean(0), *a[:, -1, 8:10].mean(0)]
+        rows.append(
+            (LABELS[m], color, *[f"{v:.4f}" for v in vals], f"{correct[:, -1].sum():,}")
+        )
+    for ax in plots:
+        ax.set_xlim(1, 40)
+        ax.set_xticks([1, 10, 20, 30, 40])
+        ax.set_xlabel("Source frame", color=GRAY, fontsize=9)
+        ax.set_ylim(bottom=0)
     f.legend(
-        *ax.get_legend_handles_labels(),
+        *plots[0].get_legend_handles_labels(),
         loc="center left",
         bbox_to_anchor=(0.05, 0.785),
         frameon=False,
-        ncol=3,
+        ncol=2,
         fontsize=10,
     )
-    rows = []
-    for j, (a, label, color) in enumerate(zip(series, labels, colors, strict=True)):
-        vals = per_trial(a).mean(0)
-        mapping = [f"{v:.3f}" for v in a[:, -1, 8:10].mean(0)] if j != 1 else ["—", "—"]
-        rows.append(
-            (label, color, f"{vals[0]:.6f}", f"{vals[1]:.4f}", f"{vals[2]:.4f}", *mapping)
-        )
     table(
         f,
         0.420,
-        [0.065, 0.418, 0.548, 0.68, 0.808, 0.935],
-        ["Estimate", "Position (m)", "Yaw (°)", "Bias (m)", "VA at 40 (m)", "SP at 40 (m)"],
+        [0.065, 0.365, 0.461, 0.568, 0.685, 0.801, 0.935],
+        [
+            "Method",
+            "Position (m)",
+            "Yaw (°)",
+            "Bias (m)",
+            "VA at 40 (m)",
+            "SP at 40 (m)",
+            "Both counts = 4",
+        ],
         rows,
         0.041,
     )
     text(
         f,
         0.06,
-        0.252,
-        "The first three scores are mean trajectory RMSEs. Only the online row uses no future observations. BA refines the same poses and",
-        10.35,
+        0.263,
+        "The table gives mean trajectory RMSE for position, yaw and clock bias, then mean final GOSPA per landmark type and final count successes.",
+        10.1,
     )
     text(
         f,
         0.06,
-        0.218,
-        "landmarks with fixed associations. The middle row isolates the trajectory already available at the last iSAM2 update.",
-        10.35,
+        0.222,
+        "iSAM2 reports each pose online. BA uses the full lap to estimate every pose and landmark. Each map requires three hits to report a landmark.",
+        10.1,
+    )
+    wins = (errors[:, 1] < errors[:, 0]).sum()
+    last = [np.sqrt(np.mean(new[m][:, -1, 5] ** 2)) for m in methods]
+    text(
+        f,
+        0.06,
+        0.181,
+        f"BA had lower trajectory RMSE on {wins:,} of {len(errors):,} laps. At frame 40, RMSE was {last[0]:.3f} m for iSAM2 and {last[1]:.3f} m for BA.",
+        10.1,
     )
     text(
         f,
         0.06,
-        0.173,
-        f"One-core replay took {times[2]:.2f} ms per online scan and {times[4]:.1f} ms extra per 40-scan batch. The solver reached its 50-iteration limit in {int(sum(stats[:, 2] >= 50))} of {n:,} laps.",
-        10.35,
-    )
-    text(
-        f,
-        0.06,
-        0.132,
-        f"iSAM2 allows new candidates after the first scan. For the first ten laps, online RMSE was {first:.3f} m. Using the particle configuration’s",
-        10.35,
+        0.138,
+        f"On a single core, iSAM2 took {times['isam2'][3]:.2f} ms per scan. BA took {times['ba'][2]:.1f} ms per complete 40-scan lap. Both timings include map readout.",
+        10.1,
         GRAY,
     )
     text(
         f,
         0.06,
-        0.098,
-        f"small initial weights and zero later birth mass gave {alt:.3f} m, disallowing new candidate tracks after scan one.",
-        10.35,
+        0.097,
+        "BA builds its own map from repeated observations and holds those assignments fixed during optimization. It uses no iSAM2 output.",
+        10.1,
         GRAY,
     )
     return f
@@ -520,6 +582,7 @@ def main():
         ],
         pairs,
     )
+    frame_comparison(new)
     clocks = serial(DATA)
     pages = [
         environment(),
@@ -539,7 +602,7 @@ def main():
                 if box.x1 > 0.955 or box.x0 < 0.04:
                     print(f"Page {i}: check right edge {box.x1:.3f} {item.get_text()}")
             if i == 5:
-                fig.savefig(DATA / "isam2.png", dpi=145)
+                fig.savefig(DATA / "graph_comparison.png", dpi=145)
             if i <= 2:
                 fig.savefig(DATA / ("environment.png" if i == 1 else "accuracy.png"), dpi=145)
             pdf.savefig(fig)

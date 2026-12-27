@@ -6,8 +6,8 @@ from itertools import combinations
 import numpy as np
 from scipy.stats import t as student
 
-from .isam2 import GRAPH_COLUMNS
-from .isam2 import METHODS as GRAPH
+from .graph_trials import BA_STATS, GRAPH_COLUMNS
+from .graph_trials import METHODS as GRAPH
 from .run import CAP10, COLUMNS, EK, GNN, OUTPUT, PARTICLE, RBP, ROOT
 from .scenario import STEPS
 
@@ -26,7 +26,7 @@ LABELS = dict(
         strict=True,
     )
 )
-LABELS.update({"isam2": "iSAM2 online", "isam2-ba": "iSAM2 + BA (offline)"})
+LABELS.update({"isam2": "iSAM2 online", "ba": "Standalone BA (offline)"})
 WORKLOADS = {
     "joint": (*PARTICLE, "ek"),
     "isolated": (*PARTICLE, "ek"),
@@ -69,9 +69,9 @@ def read_results(workloads=WORKLOADS, directory=OUTPUT):
     for setup, families in workloads.items():
         results[setup] = {}
         for family in families:
-            graph = family == "isam2"
+            graph = family in GRAPH
             count = 1000 if family == "ek" or graph else 10
-            filename = "isam2.npz" if graph else f"{setup}_{family}.npz"
+            filename = f"{family}.npz" if graph else f"{setup}_{family}.npz"
             with np.load(directory / filename) as f:
                 assert tuple(f["columns"]) == (GRAPH_COLUMNS if graph else COLUMNS)
                 assert np.array_equal(f["seeds"], np.arange(count) + 529032)
@@ -83,15 +83,22 @@ def read_results(workloads=WORKLOADS, directory=OUTPUT):
                     assert identities.setdefault(k, key) == key
                 if graph:
                     assert setup == "waveform" and not f["particle_prior"].item()
-                    for method, key in zip(GRAPH, ("online", "batch"), strict=True):
-                        x = f[key]
-                        assert x.shape == (count, STEPS, len(GRAPH_COLUMNS))
+                    assert f["method"].item() == family
+                    x = f["estimates"]
+                    assert x.shape == (count, STEPS, len(GRAPH_COLUMNS))
+                    assert (
+                        np.isfinite(x).all()
+                        and (x[:, :, 5:] >= 0).all()
+                        and (x[:, :, 2] == 0).all()
+                    )
+                    if family == "ba":
+                        costs = f["stats"]
+                        assert tuple(f["stats_columns"]) == BA_STATS
                         assert (
-                            np.isfinite(x).all()
-                            and (x[:, :, 5:] >= 0).all()
-                            and (x[:, :, 2] == 0).all()
+                            costs.shape == (count, len(BA_STATS)) and np.isfinite(costs).all()
                         )
-                        results[setup][method] = x
+                        assert (costs[:, 1] <= costs[:, 0] + 1e-8).all()
+                    results[setup][family] = x
                     continue
                 names = EK if family == "ek" else (PARTICLE.get(family, RBP),)
                 for m in names:

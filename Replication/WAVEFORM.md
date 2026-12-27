@@ -2,7 +2,7 @@
 
 [Comparison report](outputs/waveform/report.pdf) · [Accuracy](outputs/waveform/summary.csv) · [Paired changes](outputs/waveform/environment_change.csv) · [Step means](outputs/waveform/curves.csv) · [Individual trials](outputs/waveform/trials.csv) · [Runtime](outputs/waveform/timing.csv)
 
-The question is whether changing the radio environment closes the gap to [Ge et al. (2022)](https://doi.org/10.1109/JSAC.2022.3155504). We changed observation generation and kept the estimators, priors, number of particles, hypotheses, thresholds, resampling, map readout and scoring fixed. The previous generator and results are preserved under [the joint experiment](README.md). All reported results use the public RFS engines.
+The question is whether changing the radio environment closes the gap to [Ge et al. (2022)](https://doi.org/10.1109/JSAC.2022.3155504). We changed observation generation and kept the estimators, priors, number of particles, hypotheses, thresholds, resampling, map readout and scoring fixed. The previous generator and results are preserved under [the joint experiment](README.md). The particle and EK methods use the public RFS engines. We also evaluate iSAM2 and standalone bundle adjustment on the same saved scans.
 
 ## How the rerun differs from the paper
 
@@ -37,47 +37,56 @@ The particle code still uses Gaussian spatial priors, Laplace birth evidence and
 
 ## iSAM2 and offline bundle adjustment
 
-[Graph comparison](outputs/waveform/isam2.png) · [Per-trial scores and costs](outputs/waveform/isam2_trials.csv) · [Frame errors](outputs/waveform/isam2_frames.csv) · [Timing](outputs/waveform/isam2_timing.csv) · [Raw estimates](outputs/waveform/isam2.npz)
+[All methods by frame](outputs/waveform/frame-results.md) · [iSAM2 and BA plot](outputs/waveform/graph_comparison.png) · [Per-trial scores and costs](outputs/waveform/graph_trials.csv) · [Frame statistics](outputs/waveform/frame-results.csv)
 
-These additional GTSAM comparisons use the same 1,000 archived trajectories,
-40,000 scans and measurement covariances as the three EK cases.
-The study by Ge et al. did not benchmark these methods. [The driver](isam2.py)
-verifies the input fingerprints against the EK archive. It runs iSAM2 once
-per lap, freezes each online result, reads the final incremental trajectory,
-then calls [bundle adjustment](../radio_slam/isam2/bundle.py) on that graph.
-Truth enters scoring only after all three trajectories have been estimated.
+These two additional methods use the same 1,000 archived trajectories,
+40,000 scans and per-path covariances as the three EK cases. Ge et al.
+did not benchmark either method. The [driver](graph_trials.py) runs each
+solver independently. The [verifier](verify_waveform.py) compares input
+fingerprints and recomputes pose errors against the reference trajectories.
 
-| Trajectory | Position RMSE (m) | Heading RMSE (°) | Clock RMSE (m) | Final VA GOSPA (m) | Final SP GOSPA (m) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Online iSAM2 | 0.144795 | 0.2207 | 0.1063 | 19.283 | 18.109 |
-| Final iSAM2 trajectory before batch optimization | 0.067784 | 0.2020 | 0.0436 | — | — |
-| iSAM2 + BA, offline | 0.067782 | 0.2020 | 0.0436 | 19.284 | 18.110 |
+| Method | Position RMSE (m) | Heading RMSE (°) | Clock RMSE (m) | Final VA GOSPA (m) | Final SP GOSPA (m) | Both counts correct |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Online iSAM2](outputs/waveform/isam2.npz) | 0.144795 | 0.2207 | 0.1063 | 19.283 | 18.109 | 32/1,000 |
+| [Standalone BA, offline](outputs/waveform/ba.npz) | 0.076262 | 0.2039 | 0.0504 | 2.552 | 10.723 | 499/1,000 |
 
-Mean per-lap position RMSE decreased relative to the online snapshots on
-998 of 1,000 laps. The paired mean reduction was 0.0770 m (95% t interval
-0.0748 to 0.0792 m). Relative to the completed iSAM2 trajectory, the
-batch solve changed mean RMSE by just −0.0016 mm (95% interval −0.0061
-to +0.0030 mm). Most of the benefit came from iSAM2 smoothing past poses.
-All batch objectives decreased. Six trials reached 50 iterations and
-remain in the statistics.
-
-The public iSAM2 implementation uses its standard initial and later birth
-masses of (4, 4) and (0.05, 0.05). The particle setup's zero recurrent mass
-would prevent new iSAM2 candidates after the first scan. With those particle
-settings, a [ten-trial control](outputs/waveform/isam2_prior_control.npz)
+**iSAM2** reports each pose when that scan arrives. Its initial and recurring
+birth masses are (4, 4) and (0.05, 0.05). The particle methods use zero
+recurring mass, which would prevent iSAM2 from starting new tracks after
+the first scan. With the particle settings, a [ten-trial control](outputs/waveform/isam2_prior_control.npz)
 averaged 0.166 m online, compared with 0.142 m on those same ten inputs
-with the iSAM2 defaults. The default three-hit readout and fixed height
-were retained. Both online and adjusted estimates were scored through
-the same spatial map reduction as the other waveform runs. It can merge
-different groups as coordinates change. Only 32 of 1,000 laps had both
-final counts correct in either series. The batch solve cannot repair
-an incorrect fixed label or type.
+with the iSAM2 defaults.
 
-On the first trajectory, [three serial replays](time_isam2.py) on one core
-averaged 30.59 ms per online scan and another 173.3 ms per completed
-40-scan batch including output. Parallel job timings are recorded
-separately. Blank particle-specific columns in the shared tables do not
-apply to graph estimates.
+**[Standalone BA](../docs/method.md#offline-bundle-adjustment)** uses only the
+receiver prior, station geometry, controls and observed paths. It first fits
+a trajectory using gated direct paths, then groups repeated observations
+to propose landmarks. It fits the poses and landmark coordinates together
+with those assignments fixed. This solver uses NumPy and SciPy and runs
+without iSAM2 or GTSAM. All 1,000 joint fits converged within 26 accepted steps.
+Both methods keep receiver height fixed, report a landmark from its third
+match and use the same spatial map reduction as the other waveform runs.
+
+BA had lower trajectory RMSE on 969 of the 1,000 paired laps. The mean
+difference (online iSAM2 minus BA) was 0.0685 m with a [95% paired t interval](outputs/waveform/paired.csv)
+of 0.0660 to 0.0710 m. BA uses later observations to refine early poses.
+At frame 1 the position RMSE across trials was 0.429 m for iSAM2 and
+0.072 m for BA. At frame 40 iSAM2 had the lower RMSE, 0.068 m versus 0.103 m.
+The comparison reflects both access to later scans and different associations.
+
+On the first trajectory, [three single-core replays](time_graphs.py) after
+warm-up averaged [30.60 ms per online iSAM2 scan](outputs/waveform/isam2_timing.csv)
+and [58.8 ms per complete BA lap](outputs/waveform/ba_timing.csv).
+Both include association, estimation and map readout. BA needs the entire
+lap before it returns any estimates. Dividing its runtime by 40 gives
+amortized cost only. The archives store parallel batch timings separately.
+
+To replay and time BA alone on the saved scans, activate the environment
+and set the thread limits below, then run
+
+```bash
+python -m Replication.graph_trials --method ba --jobs 8
+taskset --cpu-list 10 python -m Replication.time_graphs --method ba
+```
 
 ## Replay or regenerate
 
@@ -90,8 +99,8 @@ python -m Replication.environment --jobs 10
 python -m Replication.run --scenario waveform --family rbp gnn cap10 --jobs 10
 python -m Replication.run --scenario waveform --family ek --jobs 12
 taskset --cpu-list 10 python -m Replication.timing --scenario waveform
-python -m Replication.isam2 --jobs 14
-taskset --cpu-list 10 python -m Replication.time_isam2
+python -m Replication.graph_trials --jobs 12
+taskset --cpu-list 10 python -m Replication.time_graphs
 python -m Replication.verify_waveform --jobs 6
 python -m Replication.wave_report
 python -m pytest -q Replication tests
@@ -101,7 +110,7 @@ Choose an available CPU on other systems. Batch workers process distinct trials.
 
 - [environment.py](environment.py) exposes `load_scans(i)` for a 1-based trial number without reading truth. `load_trial(i)` also loads the scoring reference. Each scan archive covers 100 trials. Each stored row has five measurement coordinates followed by the lower triangle of its covariance. The independent [truth archive](outputs/waveform/truth.npz) holds the states, reference landmarks and seeds.
 - [pilot_example.npz](outputs/waveform/pilot_example.npz) contains one complete noiseless and noisy complex grid, pilot matrix, physical paths, gains, errors and covariance for inspection. It is never a filter input. [diagnostics.npz](outputs/waveform/diagnostics.npz) records the channel checks for all trials. Every frame can be resynthesized from its trial seed.
-- [Raw outputs](outputs/waveform) retain the estimated poses, per-step errors, counts, effective particle numbers, history counts, runtimes and input fingerprints for each method. The serial timing archive is separate from the parallel batch times.
+- [Raw outputs](outputs/waveform) retain the estimated poses, per-step errors, counts, effective particle numbers, hypothesis counts, runtimes and input fingerprints for each method. The serial timing archive is separate from the parallel batch times.
 
 ## Why the errors persisted
 
@@ -119,7 +128,7 @@ The [particle diagnostic](particle_diagnostic.py) also replays two separate chan
 
 ### EK corrections
 
-The three largest EK-PMBM errors occurred in trials 438, 423 and 10. In trial 438, the third scan included a path compatible with two landmark types. Equations 55–58 replicate an observation in a joint update with perfectly correlated measurement noise. Taking the difference of those rows cancels the shared noise. In this example the two linearized geometric predictions then impose an extremely tight consistency constraint. The dominant history carried 99.9% of the weight. Its innovation matrix had condition number about 1.27 × 10¹¹. The [regression test](test_ek_diagnostic.py) verifies the large correction by projecting the residual onto the matrix eigenvectors.
+The three largest EK-PMBM errors occurred in trials 438, 423 and 10. In trial 438, the third scan included a path compatible with two landmark types. Equations 55–58 replicate an observation in a joint update with perfectly correlated measurement noise. Taking the difference of those rows cancels the shared noise. In this example the two linearized geometric predictions then impose an extremely tight consistency constraint. The dominant hypothesis carried 99.9% of the weight. Its innovation matrix had condition number about 1.27 × 10¹¹. The [regression test](test_ek_diagnostic.py) verifies the large correction by projecting the residual onto the matrix eigenvectors.
 
 Before that update the predicted position error was 1.28 m. It rose to 96.09 m. With the same prior, observations and assignment weights, using the most probable type once in the correction gave 0.54 m. The [paired replay](ek_diagnostic.py) tests that change from the first update of all 1,000 trajectories. It preserves the other type's incoming state and both type probabilities. Later assignments may change as the filter evolves. Across 1,000 matched trajectories, mean position RMSE fell from 0.993 m to 0.294 m (paired change −0.699 m, 95% t interval −1.003 to −0.395 m). The median fell from 0.309 to 0.245 m. The number of trials above 1 m fell from 88 to 10. All 31 original trials exceeding 5 m RMSE had an error above 5 m at step 3. The same-step counterfactual, holding priors and assignments fixed, brought all 31 below 5 m. See the [third-scan data](outputs/waveform/third_scan.csv) and [largest error increases](outputs/waveform/ek_diagnostic_spikes.csv). This diagnosis applies to our reconstruction and does not establish how the original, unavailable implementation behaved.
 

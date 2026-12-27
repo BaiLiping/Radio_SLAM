@@ -6,15 +6,16 @@ from importlib.util import find_spec
 
 import numpy as np
 
+from .. import BundleAdjustment
 from ..io import write_csv
 from ..model import available_filters
 from ..slam import RadioSLAM
 from .simulation import demo_config, score, simulate
 
+# Only the online filters process one scan at a time. BA solves a complete lap.
+BA = "ba"
 FILTERS = available_filters()
-# Bundle adjustment revisits an existing graph. It has no separate online solver.
-BA = "isam2-ba"
-CASES = FILTERS + ((BA,) if "isam2" in FILTERS else ())
+CASES = FILTERS + (BA,)
 NAMES = {
     "pmbm": "PMBM",
     "gnn-pmb": "GNN-PMB",
@@ -22,7 +23,7 @@ NAMES = {
     "bp-ekf": "BP-EKF",
     "bp-pf": "BP-PF",
     "isam2": "iSAM2",
-    BA: "iSAM2 + BA (offline)",
+    BA: "BA (offline)",
 }
 ERRORS = {
     "position_error_m": "position_rmse_m",
@@ -45,9 +46,8 @@ def run_lap(seeds, *, frames=40, config=None):
         slam = RadioSLAM(replace(config, filter_name=name), seed=filter_seed)
         estimates = [slam.step(scan) for scan in scans]
         rows.extend(_frame_rows(name, estimates, truth, seed, filter_seed))
-        if name == "isam2":
-            # Score the online snapshots first, then adjust this same completed graph.
-            rows.extend(_frame_rows(BA, slam.bundle_adjust(), truth, seed, filter_seed))
+    batch = BundleAdjustment(replace(config, filter_name=BA))
+    rows.extend(_frame_rows(BA, batch.solve(scans), truth, seed, filter_seed))
     return sorted(rows, key=lambda row: row["frame_id"])
 
 
@@ -167,10 +167,8 @@ def plot_comparison(path, summary):
     fig.text(0.055, 0.95, "Radio SLAM by frame", fontweight="bold", color=ink, fontsize=23)
     subtitle = (
         f"{count} paired synthetic laps   /   {len(frames)} scans per lap   /   "
-        f"{len(FILTERS)} online filters on the same scans"
+        f"{len(FILTERS)} online filters   /   standalone offline bundle adjustment on the same scans"
     )
-    if BA in CASES:
-        subtitle += "   /   offline bundle adjustment after each lap"
     fig.text(
         0.055,
         0.921,
@@ -244,8 +242,7 @@ def comparison_table(rows, field, *, counts=False):
             cells.append(
                 f"**{cell}**" if value == best and min(values) != max(values) else cell
             )
-        if BA in CASES:
-            cells.append(str(results[BA]) if counts else f"{results[BA]:.3f}")
+        cells.append(str(results[BA]) if counts else f"{results[BA]:.3f}")
         lines.append(f"| {frame} | {time:.1f} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -257,33 +254,26 @@ def write_report(output, summary, demo, first_seed, trials):
         "receiver height. The tables summarize "
         f"{trials} paired synthetic laps with simulation seeds {first_seed}–{first_seed + trials - 1} "
         "and particle seeds 1,000 higher. The [default demo](#default-demo) is shown separately.",
+        "**Bundle adjustment (BA)** solves each lap offline. It uses the same unlabelled "
+        "scans and prior as the online filters, makes its own path associations and estimates "
+        "the full receiver trajectory and map jointly. The BA map at each frame includes only "
+        "landmarks with at least three observations by then. Later scans can refine earlier "
+        "coordinates and uncertainties. The online columns show the estimates returned at "
+        "each scan.",
+        "[Frame statistics (CSV)](frame-results.csv) · [All trial estimates (CSV)](trial-frames.csv) · "
+        "[Default demo estimates (CSV)](demo-frames.csv)",
+        "![Receiver and map performance by source frame](frame-results.png)",
+        "The receiver errors and 3D GOSPA values are root mean squares over trials at each "
+        "frame. Bold values mark the lowest online error or highest online count at the displayed precision. "
+        "Rows where all online filters tie have no highlight. The figure also shows the square root of "
+        "the mean reported height variance. Compare this uncertainty with the measured height RMSE.",
+        "## Position RMSE (m)",
+        comparison_table(summary, "position_rmse_m"),
+        "## Height, heading, clock and map results",
+        "Expand a metric to see the values for every frame. GOSPA scores use a 20 m cutoff, order 2 "
+        "and α = 2. The count table reports how many laps have exactly four virtual anchors and "
+        "four scatterers at the given frame.",
     ]
-    if BA in CASES:
-        text.append(
-            "**iSAM2 + BA (offline)** uses bundle adjustment after the last scan of each lap. "
-            "It refines the receiver trajectory and landmark coordinates together using the "
-            "same iSAM2 graph. The labels, types, associations and landmarks eligible for "
-            "reporting at each frame stay fixed. Later observations can improve earlier "
-            "positions and uncertainty estimates. The online iSAM2 column preserves each "
-            "estimate as it was returned at that frame."
-        )
-    text.extend(
-        [
-            "[Frame statistics (CSV)](frame-results.csv) · [All trial estimates (CSV)](trial-frames.csv) · "
-            "[Default demo estimates (CSV)](demo-frames.csv)",
-            "![Receiver and map performance by source frame](frame-results.png)",
-            "The receiver errors and 3D GOSPA values are root mean squares over trials at each "
-            "frame. Bold values mark the lowest online error or highest online count at the displayed precision. "
-            "Rows where all online filters tie have no highlight. The figure also shows the square root of "
-            "the mean reported height variance. Compare this uncertainty with the measured height RMSE.",
-            "## Position RMSE (m)",
-            comparison_table(summary, "position_rmse_m"),
-            "## Height, heading, clock and map results",
-            "Expand a metric to see the values for every frame. GOSPA scores use a 20 m cutoff, order 2 "
-            "and α = 2. The count table reports how many laps have exactly four virtual anchors and "
-            "four scatterers at the given frame.",
-        ]
-    )
     for key in (
         "height_rmse_m",
         "heading_rmse_deg",

@@ -16,6 +16,8 @@ class RadioSLAM:
     """
 
     def __init__(self, config: Config, *, seed: int | None = None):
+        if config.filter_name == "ba":
+            raise ValueError("BA is offline. Use BundleAdjustment(config).solve(scans)")
         self.config = config
         self.time_s = config.initial_time
         self.frame_id = None
@@ -58,16 +60,6 @@ class RadioSLAM:
             self.models = self.map_filter.models
             self.engine = self.map_filter.engine
             self.maps, self.poisson = self.map_filter.initial_maps()
-
-    def bundle_adjust(self) -> list[Estimate]:
-        """Refine the complete iSAM2 trajectory and map offline.
-
-        Uses all observations accepted so far with the online associations
-        held fixed. This leaves the incremental solver and its estimates intact.
-        """
-        if self.smoother is None:
-            raise ValueError("Bundle adjustment requires the isam2 filter")
-        return self.smoother.bundle_adjust()
 
     @property
     def weights(self):

@@ -1,4 +1,2 @@
 *.log
 *.tmp.npz
-
-outputs/waveform/.isam2*-work/

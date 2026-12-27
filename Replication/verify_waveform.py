@@ -6,13 +6,13 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 from .environment import BASE, DATA, TRIALS, load_trial
-from .isam2 import METHODS as GRAPH
+from .graph_trials import METHODS as GRAPH
 from .run import OUTPUT, PARTICLE, fingerprint
 from .scenario import simulate
 from .summarize import read_results
 from .waveform import generate
 
-WORKLOAD = {"waveform": (*PARTICLE, "ek", "isam2")}
+WORKLOAD = {"waveform": (*PARTICLE, "ek", *GRAPH)}
 
 
 def _verify_one(i):
