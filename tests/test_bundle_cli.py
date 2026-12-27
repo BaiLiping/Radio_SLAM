@@ -27,16 +27,52 @@ def _records(path):
     return list(map(json.loads, path.read_text().splitlines()))
 
 
-def test_standalone_demo_and_config_replay_without_gtsam(tmp_path):
-    demo, replay = tmp_path / "demo", tmp_path / "replay"
-    # Block the optional dependency before even importing the package.
-    run = subprocess.run(
+def test_help_describes_seven_indoor_methods(capsys):
+    with pytest.raises(SystemExit) as result:
+        main(["--help"])
+    assert result.value.code == 0
+    assert "seven methods" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("selection", [["--filter", "ba"], ["--bundle-adjustment"]])
+def test_explicit_ba_requires_gtsam(tmp_path, selection):
+    out = tmp_path / "unavailable"
+    result = subprocess.run(
         [
             sys.executable,
+            "-B",
             "-c",
             """
 import sys
 sys.modules["gtsam"] = None
+from radio_slam.__main__ import main
+main(sys.argv[1:])
+""",
+            "demo",
+            *selection,
+            "--frames",
+            "1",
+            "--output",
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "BA requires GTSAM" in result.stderr and ".[isam2]" in result.stderr
+    assert "Traceback" not in result.stderr and not out.exists()
+
+
+def test_standalone_demo_and_config_replay(tmp_path):
+    pytest.importorskip("gtsam")
+    demo, replay = tmp_path / "demo", tmp_path / "replay"
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            """
+import sys
 from radio_slam.__main__ import main
 main(["demo", "--filter", "ba", "--frames", "5", "--output", sys.argv[1]])
 main(sys.argv[2:])
@@ -89,6 +125,7 @@ def test_alias_selects_ba_and_overrides_online_replay(tmp_path):
 
 
 def test_ba_plot_in_both_modes(tmp_path):
+    pytest.importorskip("gtsam")
     pytest.importorskip("matplotlib")
     demo, replay = tmp_path / "demo", tmp_path / "replay"
     main(["demo", "--frames", "4", "--output", str(demo), "--bundle-adjustment", "--plot"])

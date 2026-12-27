@@ -1,4 +1,4 @@
-"""Paired online estimates for one real indoor survey, without simulator inputs."""
+"""Compare six online filters and standalone offline BA on the same indoor survey."""
 
 import json
 from concurrent.futures import ProcessPoolExecutor
@@ -7,19 +7,26 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import BundleAdjustment
 from ..io import save_results, scan_record, write_csv, write_json, write_jsonl
 from ..model import FILTERS, available_filters
 from ..shared.geometry import move, wrap
 from ..slam import RadioSLAM
-from .comparison import NAMES, STYLES
+from .comparison import BA, NAMES, STYLES
 from .indoor import TABLE_RUNS, indoor_config, load_indoor
+
+METHODS = (*FILTERS, BA)
 
 
 def _track(job):
     """The filter receives only its initialization, controls and observed paths."""
     output, config, seed, scans = job
-    solver = RadioSLAM(config, seed=seed)
-    estimates = [solver.step(scan) for scan in scans]
+    if config.filter_name == BA:
+        # Solve the entire survey directly from its unlabelled observations.
+        estimates = BundleAdjustment(config).solve(scans)
+    else:
+        solver = RadioSLAM(config, seed=seed)
+        estimates = [solver.step(scan) for scan in scans]
     output.mkdir()
     save_results(output, config, seed, estimates)
     return [
@@ -40,7 +47,7 @@ def _track(job):
 
 
 def _score(data, config, trajectories):
-    """Join by frame only after every method has finished its online pass."""
+    """Join estimates to survey positions only after every method has finished."""
     state = np.array(config.initial_mean)
     reference, results, table = [], [], []
     for i, scan in enumerate(data.scans):
@@ -80,7 +87,7 @@ def _score(data, config, trajectories):
         table.append({**frame, **errors})
 
     summary = []
-    for name in FILTERS:
+    for name in METHODS:
         group = [r for r in results if r["method"] == name]
         errors = np.array([r["position_error_m"] for r in group])
         summary.append(
@@ -152,12 +159,13 @@ def compare_indoor(
     position_std=0.05,
     yaw_std_deg=1.0,
 ):
-    """Run all six methods, preserving their ordinary per-method replay outputs."""
+    """Save paired online and offline results with replay files for every method."""
     if jobs < 1 or seed < 0:
         raise ValueError("Use positive jobs and a nonnegative filter seed")
     if set(available_filters()) != set(FILTERS):
         raise ValueError(
-            "All six methods require GTSAM 4.3. Install on supported Python 3.11–3.14."
+            "The seven-method indoor comparison requires GTSAM 4.3. "
+            "Install on supported Python 3.11–3.14."
         )
     output = Path(output)
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
@@ -218,7 +226,7 @@ def _run_set(data, output, paths, config, seed, jobs):
         ),
     )
     tasks = [
-        (output / name, replace(config, filter_name=name), seed, data.scans) for name in FILTERS
+        (output / name, replace(config, filter_name=name), seed, data.scans) for name in METHODS
     ]
     if jobs == 1:
         trajectories = list(map(_track, tasks))

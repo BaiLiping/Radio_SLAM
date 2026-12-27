@@ -79,7 +79,11 @@ def run(args):
     if config.filter_name == "ba":
         from radio_slam import BundleAdjustment
 
-        estimates = BundleAdjustment(config).solve(scans)
+        try:
+            solver = BundleAdjustment(config)
+        except ImportError as error:
+            raise ValueError(str(error)) from error
+        estimates = solver.solve(scans)
     else:
         slam = RadioSLAM(config, seed=seed)
         estimates = [slam.step(scan) for scan in scans]
@@ -90,9 +94,9 @@ def run(args):
 
     final = estimates[-1]
     if config.filter_name == "ba":
-        method = "Offline bundle adjustment"
+        method = "Offline bundle adjustment | GTSAM | GNN association"
     elif final.isam2_association is not None:
-        method = "GTSAM iSAM2 | discrete MAP association"
+        method = "GTSAM iSAM2 | GNN association"
     else:
         method = f"{config.filter_name} | {config.particles} particles"
     print(
@@ -164,7 +168,7 @@ def main(argv=None):
         "--output", type=Path, required=True, help="New or empty result directory"
     )
     indoor = commands.add_parser(
-        "indoor", help="Compare all six methods in 2D on 60GHz_Indoor_Data"
+        "indoor", help="Compare all seven methods in 2D on 60GHz_Indoor_Data"
     )
     indoor.add_argument(
         "--data", type=Path, required=True, help="Directory containing DATASET.json"
@@ -215,7 +219,7 @@ def main(argv=None):
             dest="filter",
             action="store_const",
             const="ba",
-            help="Solve all scans together with offline bundle adjustment (alias for --filter ba)",
+            help="Solve all scans together with offline GTSAM bundle adjustment (alias for --filter ba)",
         )
         command.add_argument(
             "--isam2-min-hits",

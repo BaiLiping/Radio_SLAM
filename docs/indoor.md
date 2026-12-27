@@ -2,15 +2,17 @@
 
 [Download the offline frame viewer](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/docs/indoor/index.html) · [Per-frame errors and changes](indoor/peak-impact.csv) · [Summary](indoor/summary.csv)
 
-This experiment runs all six estimators on the same recorded observations at
+This experiment runs all seven estimators on the same recorded observations at
 45 stationary receiver positions in Kampusareena. The [data revision](https://github.com/BaiLiping/60GHz_Indoor_Data/tree/3678d1a81b6e1bfe9cebdfd8a33098f647cd3bfc)
 contains 565 original representative paths and 1,171 additional candidate peaks.
 The paired experiment uses the original paths once on their own and once with
-the extra peaks added. All 540 estimates are online outputs from the corresponding
-frame, including the initial frame. Each pass starts with a new tracker.
+the extra peaks added. The six online methods produce 540 estimates across the paired inputs.
+Standalone GTSAM bundle adjustment (BA) adds 90 offline estimates. It uses
+all 45 scans for each run, so a later observation can refine an earlier pose.
+Every method starts independently from the same first survey pose.
 
 The third curve shows the [combined MATLAB strongest beam and IEEE 99% run](indoor/tables/combined/frame-results.csv).
-Each panel lists the three position RMSE values in legend order.
+The bottom-right table lists all seven methods and their position RMSE on each input.
 
 ![Position errors by survey frame for original, expanded and combined MATLAB strongest beam plus IEEE 99% inputs](indoor/comparison.png)
 
@@ -25,6 +27,18 @@ The [2D table viewer](indoor/tables/index.html) opens on the combined run.
 Use the source selector to compare the same frame with any of the five
 [path tables](https://github.com/BaiLiping/60GHz_Indoor_Data/tree/3678d1a81b6e1bfe9cebdfd8a33098f647cd3bfc/path_sets).
 The [summary](indoor/tables/summary.csv) contains one row per input and method.
+
+The two GTSAM solvers use the same path sets. Values below give horizontal
+position RMSE across 45 frames in metres.
+
+| Input | Online iSAM2 | Standalone BA (offline) |
+| --- | ---: | ---: |
+| [MATLAB strongest beam + IEEE 99%](indoor/tables/combined/frame-results.csv) | 0.213 | 0.243 |
+| [IEEE 99%](indoor/tables/ieee-p99/frame-results.csv) | 0.226 | 0.210 |
+| [IEEE 99.9%](indoor/tables/ieee-p99.9/frame-results.csv) | 0.346 | 0.267 |
+| [IEEE 99.99%](indoor/tables/ieee-p99.99/frame-results.csv) | 0.357 | 0.266 |
+| [I/Q strongest beam](indoor/tables/iq-strongest/frame-results.csv) | 0.498 | 0.500 |
+| [I/Q multipath replay](indoor/tables/iq-peaks/frame-results.csv) | 0.201 | 0.200 |
 
 ### Combined input
 
@@ -113,11 +127,18 @@ the files it consumed in `inputs.json`.
   fixed to zero. The known transmitter and every landmark have two coordinates.
 - Landmark births, map priors, associations and updates operate in XY.
   Landmark covariance matrices are 2 × 2. Receiver covariances are 4 × 4
-  with zero clock variance. For planar data, iSAM2 uses
-  QR factorization and a rectangular assignment with unmatched options to
-  maximize the gated one-to-one log gain. This keeps assignment tractable
-  when many candidates pass the gate. The default 3D demo keeps its discrete
-  factor graph.
+  with zero clock variance.
+- **iSAM2 and standalone BA use global nearest neighbour (GNN) data association.**
+  The [shared code](../radio_slam/shared/gnn.py) uses a rectangular assignment
+  with unmatched options in 2D. It maximizes the total gated log gain across
+  all sources and rows of the scan, including the direct path. Each observation
+  and each source can be used at most once per scan. The two methods make
+  independent predictions, so they can select different matches.
+- iSAM2 updates incrementally with QR factorization. BA uses GTSAM
+  Levenberg–Marquardt on all poses and confirmed landmarks together. Its
+  forward association pass starts from the same controls and unlabelled
+  observations and uses no iSAM2 output. The batch fit keeps the GNN matches fixed.
+  See [the models and assumptions](method.md#matching-an-unordered-scan).
 
 ## Interpreting the results
 
@@ -129,10 +150,20 @@ reflection as another row. The `all` setting is a stress test because it also
 includes sidelobes, weak returns and delay aliases.
 
 The [separate component viewer](indoor/components.html) covers every one of
-the 10,609 rows. This run checks that all six methods can process every
+the 10,609 rows. This run checks that all seven methods can process every
 frame, including the busiest scan with 405 components. It uses a smaller
 particle budget, so changes relative to the paired experiment cannot be
-attributed to path selection alone. Reproduce it with
+attributed to path selection alone.
+
+On this stress test, 17 provisional virtual anchors implied walls on the
+wrong side of at least one earlier receiver estimate. The batch solver
+[adjusted their initial positions](method.md#association-and-initialization)
+before optimizing. The objective decreased only from 67,264.82 to 67,264.69.
+The solver met its stopping criterion, but the result stayed close to the
+initial trajectory. Interpret the [component scores](indoor/components/summary.csv)
+as a stress test of the pipeline.
+
+Reproduce it with
 
 ```bash
 radio-slam indoor --data ../60GHz_Indoor_Data --paths all --jobs 6 \
@@ -151,6 +182,7 @@ a given seed. The BP-PF smoothing kernel also uses two spatial dimensions.
 | Method | Original XY (m) | Expanded XY (m) | Original yaw (°) | Expanded yaw (°) |
 | --- | ---: | ---: | ---: | ---: |
 | iSAM2 | 0.246 | 0.220 | 2.48 | 2.30 |
+| GTSAM BA (offline) | 0.259 | 0.198 | 1.43 | 1.43 |
 | PMBM | 0.293 | 0.272 | 0.96 | 2.03 |
 | GNN-PMB | 0.219 | 0.270 | 0.95 | 1.63 |
 | PMB | 0.279 | 0.242 | 0.98 | 2.06 |
@@ -165,7 +197,7 @@ original error. Each of `canonical/` and `expanded/` contains the following file
 | `scans.jsonl` | Replayable paths and controls, without reference poses or path IDs |
 | `reference.csv` | Survey poses, input counts and error from integrating controls alone |
 | `position-errors-m.csv` | One row per frame, one position error column per method |
-| `frame-results.csv` | Per-method online pose, position and absolute yaw errors, horizontal uncertainty, VA/SP counts, effective particles where applicable and convergence |
+| `frame-results.csv` | Per-method pose (online or offline), position and absolute yaw errors, horizontal uncertainty, VA/SP counts, effective particles where applicable and convergence |
 | `summary.csv` | Survey-level errors, final landmark counts and unconverged frames |
 | `<method>/` | Ordinary configuration, trajectory, estimate and particle outputs |
 
@@ -181,9 +213,15 @@ radio-slam replay --config docs/indoor/expanded/config.json \
   --scans docs/indoor/expanded/scans.jsonl --output results/indoor-replay
 ```
 
+For the standalone batch result on the same input, run
+
+```bash
+radio-slam replay --config docs/indoor/expanded/config.json \
+  --scans docs/indoor/expanded/scans.jsonl --filter ba --output results/indoor-ba
+```
+
 Replace `expanded` with `canonical` in both input paths to replay the original
-paths. Use `--filter` to select a different method and a fresh output directory
-for each run.
+paths. Use a fresh output directory for each run.
 
 ## Source
 

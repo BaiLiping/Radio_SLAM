@@ -22,14 +22,15 @@ restricts the geometry to a plane and uses forward and lateral controls.
   states and static landmark positions. A discrete assignment selects the
   measurements used by the continuous solver at each scan.
 * **[Offline bundle adjustment](#offline-bundle-adjustment)** makes its own
-  path assignments across the sequence and jointly fits the receiver
-  trajectory and static map. It runs independently of iSAM2 and GTSAM.
+  path assignments, then fits the full receiver trajectory and static map
+  together using GTSAM Levenberg–Marquardt. It runs independently of iSAM2.
 
 ## Which package does what
 
 [Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0/bayesian_filter)
 provides the Gaussian state, geometry, gating, Kalman updates, particle
-resampling and GOSPA. GTSAM supplies the iSAM2 solver and factor noise models.
+resampling and GOSPA. Both graph methods use GTSAM 4.3 for optimization,
+noise models and marginal covariances.
 Only the PMBM family uses [RFS_Filters](https://github.com/BaiLiping/RFS_Filters)
 for its conditional map histories. The radio adapters handle reflection types,
 two angle pairs and the receiver clock bias.
@@ -40,7 +41,9 @@ two angle pairs and the receiver clock bias.
 | [Geometry](../radio_slam/shared/geometry.py) and [likelihoods](../radio_slam/shared/likelihoods.py) | `spherical`, `wrap`, `linearized_update` | Physical path lengths, two angle pairs, analytic landmark derivatives, first-return fitting. |
 | [PMBM and GNN-PMB](../radio_slam/pmbm_slam/association.py) | `make_filter`, `PMBM.children`, `PMBM.prune` | Supply local alternatives and recover the scan normalizer across particles. |
 | [PMB](../radio_slam/pmbm_slam/association.py) | `PMB.belief_propagation`, `PMB.tomb` | Score the Bethe approximation and preserve type probabilities through moment matching. |
-| [Bundle adjustment](../radio_slam/bundle.py) | NumPy and SciPy Cholesky solves | Select direct paths, group repeated returns and fit all poses and landmarks together. |
+| [GNN association](../radio_slam/shared/gnn.py) | GTSAM discrete max-product in 3D, SciPy linear assignment in 2D | Gate radio innovations and select one assignment per scan. |
+| [Graph factors](../radio_slam/shared/gtsam_factors.py) | GTSAM custom factors, priors and noise models | Express controls, measured paths and deterministic coordinates. |
+| [iSAM2](../radio_slam/isam2/smoother.py) and [bundle adjustment](../radio_slam/bundle.py) | GTSAM incremental smoothing and batch Levenberg–Marquardt | Build separate graphs from each method’s own receiver predictions and associations. |
 | [Readout](../radio_slam/pmbm_slam/tracks.py) and [scoring](../radio_slam/experiments/simulation.py) | `moment_match`, `calculate_gospa(dimensions=3)` | Aggregate by birth label and type, score the two landmark types separately. |
 
 The [BP adapter](../radio_slam/bp_slam/filter.py) calls the point-target association
@@ -225,27 +228,29 @@ comparable to RFS scan normalizers. Association on a graph with cycles is
 approximate. The output reports the iteration count and convergence flag
 for each graph.
 
-## GTSAM iSAM2
+## Shared GTSAM factors and association
 
-The [incremental estimator](../radio_slam/isam2/smoother.py) receives the same
-configuration and `Scan` records as the other methods. The only known
-transmitter position is the base station. No row indicates which path is
-direct or supplies a feature ID, a type, a map size or a reference pose.
+The [online iSAM2 solver](#gtsam-isam2) and [offline BA solver](#offline-bundle-adjustment)
+each start with a receiver prior, a known base station and unlabelled
+`Scan` records. Both call the same motion, radio and matching routines.
+Each maintains its own estimates and track IDs. The inputs contain no
+source labels, landmark types or map size. In the indoor comparison the
+initial pose and motion increments come from the survey. Those controls
+alone reproduce the reference trajectory.
 
 ### Continuous graph
 
-[GTSAM iSAM2](https://github.com/borglab/gtsam/blob/4.3.0/gtsam/nonlinear/ISAM2.h)
-maintains a receiver variable for each timestamp and a 3D point for each
-reobserved landmark. A Gaussian prior anchors the first receiver. For an
+The [shared factors](../radio_slam/shared/gtsam_factors.py) represent a
+receiver state at each timestamp and a static 2D or 3D point for each
+confirmed landmark. A Gaussian prior anchors the initial receiver. For an
 elapsed interval Δt, the motion factor penalizes the difference between
 the new state and the constant-turn prediction, with wrapped yaw error
-and covariance `diag(process_std²) Δt`. The predicted mean initializes the
-new variable. Its uncertainty is already represented by the transition
-and earlier factors. A scan at the initial time reuses the first pose.
+and covariance `diag(process_std²) Δt`. The motion prediction supplies an
+initial guess. A scan at the initial time reuses the first pose.
 
-The [radio factors](../radio_slam/isam2/factors.py) use the five-channel
-model above. A direct observation constrains one receiver state. Each
-reflection connects the receiver to its VA or SP. For predicted path
+The radio factors use the five-channel model above in 3D and omit
+elevations in 2D. A direct observation constrains one receiver state.
+Each reflected or scattered path connects the receiver to its VA or SP. For predicted path
 `h(x,l)` and observation `z`, the residual is `h(x,l) − z` with both
 azimuths wrapped. The full measurement covariance weights that residual.
 The Jacobians include height, the −1 yaw derivative of arrival azimuth
@@ -261,18 +266,18 @@ still propagates through that equation.
 
 ### Matching an unordered scan
 
-The [global nearest neighbour association code](../radio_slam/isam2/association.py)
-predicts each candidate source in measurement space. Let J be its joint
-Jacobian with respect to the receiver and point, and P their **joint** marginal covariance
-from iSAM2. The innovation covariance `S = J P Jᵀ + R` includes the
-receiver–landmark cross terms and that row's measurement covariance R.
-For the station only the receiver block is needed. The gate rejects
-infeasible or invisible rays and squared Mahalanobis distances above
-`gate`.
+Both estimators use gated global nearest neighbour (GNN) association
+in [`shared/gnn.py`](../radio_slam/shared/gnn.py). Each predicts the
+measurement for every candidate source. Given a Jacobian J, predicted
+covariance P and row covariance R, the innovation covariance is
+`S = J P Jᵀ + R`. For the station, J and P involve only the receiver.
+For a landmark they include both the receiver and the point. The gate
+rejects infeasible or invisible rays and squared Mahalanobis distances
+above `gate`.
 
 For path j, the unmatched weight aⱼ is the sum of clutter and new VA and
-SP intensities from [birth fitting](../radio_slam/shared/likelihoods.py). This
-backend uses `initial_mass` for the first scan and `birth_mass` afterward.
+SP intensities from [birth fitting](../radio_slam/shared/likelihoods.py). Both
+solvers use `initial_mass` for the first scan and `birth_mass` afterward.
 A matching edge has log gain
 
 ```text
@@ -286,40 +291,58 @@ The station uses `los_probability`. Both landmark types use
 an unmatched choice is always available. Where both VA and SP could
 explain the same pair, the larger gain wins.
 
-The GTSAM [DiscreteFactorGraph](https://github.com/borglab/gtsam/blob/4.3.0/gtsam/discrete/DiscreteFactorGraph.h#L191-L208)
-represents the smaller side of the remaining bipartite graph as variables.
-Each can select an adjacent match or remain unmatched. Pairwise factors
-forbid two selections of the same opposite endpoint. Max-product finds a
-joint maximum for these weights, allowing at most one direct path and
-one observation per track. The weights approximate a scan likelihood
-using separate predicted marginals. Ambiguous dense graphs can be
-expensive to eliminate.
+GNN maximizes the sum of log gains across the scan. Each measurement
+and each source can be used at most once. Both can remain unmatched.
+In 3D, GTSAM’s [DiscreteFactorGraph](https://github.com/borglab/gtsam/blob/4.3.0/gtsam/discrete/DiscreteFactorGraph.h#L191-L208)
+uses the smaller side of the bipartite graph as variables. Pairwise
+factors enforce exclusivity and max-product selects the assignment.
+Dense scans can make this expensive. The planar indoor experiment solves
+the same objective with SciPy’s `linear_sum_assignment`, with zero gain
+for unmatched observations.
 
 ### Starting and reporting a landmark
 
-After updating the receiver, refit unmatched observations. A provisional
-track keeps the feasible types above `existence_threshold` under one
-label, the first frame and input row. It expires without a repeat in
-the next three scans. For a conditional fit with covariance C, landmark
-Jacobian H and pose Jacobian G, the local sensitivity to the first pose
-is `D = −C Hᵀ R⁻¹ G`. Propagating the first and current pose marginals
-through D accounts for their shared uncertainty while testing the repeat.
+An unmatched row can start one provisional source with VA and SP fits
+above `existence_threshold`. Both interpretations compete under the same
+source key. A repeat within the next three scans fixes the type. Without
+a repeat, the candidate expires. Empty scans count toward this window.
+The second observation brings the landmark into the graph with a diffuse
+station-centered Gaussian prior of width `prior_std` for its type. Both
+original measurements enter the graph once.
 
-A second hit selects a type, adds one diffuse spatial prior and inserts
-both original measurements exactly once. The inverse fit supplies an
-initial guess. The map reports the point after `isam2_min_hits`
-observations (default three). Earlier reports can be requested with two.
-The threshold affects readout only. The current model keeps the selected
-type and static points in the graph, so an incorrect hard match can
-affect later poses even before a point is reported. Each output
-covariance is a local Gaussian marginal conditional on these decisions.
-Unit track weights mark hard selections and do not quantify uncertainty
-over alternative associations.
+The public landmark ID is `(first_frame_id, first_row)`. The first entry
+is the original scan ID, even when frame IDs have gaps. The second is
+the zero-based row in that scan. The base station has no landmark ID.
+Each estimator generates its own IDs, so matching labels across methods
+identify the same first input row but can lead to different tracks.
+Internal GTSAM keys use scan and landmark indices. Keep the public IDs
+for joining the [saved estimates](../radio_slam/io.py) to observations.
 
-The solver can revise earlier variables internally. The saved pose and
-map for frame k use only observations through k. The comparison scores
-those online snapshots. The `converged` field indicates completion of
-the discrete assignment, with no iterative BP limit for iSAM2.
+Both maps report a landmark from its third hit by default. The Python
+options `Config.isam2_min_hits` and `BundleAdjustment(..., min_hits=3)`
+change reporting for the respective solvers. Both accept a minimum of
+two. Even an unreported two-hit track can constrain receiver positions.
+
+## GTSAM iSAM2
+
+The [incremental estimator](../radio_slam/isam2/smoother.py) inserts the
+motion factor before matching the current scan. It projects the predicted
+receiver and landmark **joint marginal** from
+[GTSAM iSAM2](https://github.com/borglab/gtsam/blob/4.3.0/gtsam/nonlinear/ISAM2.h)
+into the innovation covariance, retaining receiver–landmark cross terms.
+
+For a provisional source, the first pose and current pose can also be
+correlated. With conditional fit covariance C, landmark Jacobian H and
+receiver Jacobian G, the local sensitivity to the first pose is
+`D = −C Hᵀ R⁻¹ G`. The estimator uses D to adjust the provisional point
+as the first pose changes and propagate that correlation into the gate.
+
+After inserting the selected observations, iSAM2 updates the graph and
+refits unmatched rows at the corrected pose. `Estimate.isam2_association`
+records provisional rows as `new`. Later updates can revise earlier variables
+inside the graph, while the saved snapshots contain only observations
+through each frame. The `converged` field indicates completion of the
+discrete assignment.
 
 ## Offline bundle adjustment
 
@@ -348,55 +371,57 @@ from `measurement_std`.
 
 ### Association and initialization
 
-1. Propagate the receiver using the controls. At each scan, select at most
-   one direct path by gated Gaussian likelihood, accounting for the odds
-   of detection and the clutter density. Fit a preliminary trajectory
-   from the accepted direct paths and motion constraints.
-2. Use the other observations to propose virtual anchors and scattering
-   points by inverse geometry. Test each candidate across the sequence
-   using pose uncertainty, measurement covariance and the SP visibility
-   radius. Each frame contributes the largest positive value of
-   `gate − d²`, where `d²` is the squared Mahalanobis distance.
-3. Greedily select the highest-scoring candidate supported by at least
-   `min_hits` distinct scans and remove its matched observations from
-   competition. Repeat until no candidate qualifies. Each observation
-   contributes to at most one source. Unused rows are labelled clutter.
+[`_Lap.associate`](../radio_slam/bundle.py) runs a forward pass over the
+scans. It starts at the configured prior and propagates the receiver with
+the motion controls, transition Jacobian F and covariance update
+`P ← F P Fᵀ + diag(process_std²) Δt`. It calls the [shared GNN](#matching-an-unordered-scan)
+once per nonempty scan. For this pass BA approximates receiver and landmark
+errors as independent when forming the gate. That approximation and the
+different pose predictions can lead to different matches from iSAM2.
+
+A matched direct path corrects the receiver guess with a linearized
+Gaussian update. BA refits unmatched rows at the corrected pose. A matched
+landmark updates its local position estimate using measurement noise
+augmented by the projected receiver uncertainty. These local fits supply
+starting values and association scores only. The batch objective uses the
+original radio observations.
+
+A provisional VA fit can put the reflecting wall between the station and
+an earlier matched receiver. BA shifts that initial VA outward along its
+normal just enough to put all matched receiver guesses on the station
+side. The prior and observation assignments stay fixed.
 
 ### Joint fit and reporting
 
-The unknowns are standardized perturbations of the initial state and
-motion increments, plus landmark offsets from the station scaled by
-`prior_std` for their types. Integrating the controls reconstructs the
-poses. Zero standard deviations impose exact constraints. With these
-unknowns collected in **x**, the objective is
+`_BatchGraph` builds a fresh GTSAM nonlinear factor graph with the
+[shared prior, motion and radio factors](../radio_slam/shared/gtsam_factors.py).
+It uses the forward pass to initialize free coordinates and keeps the
+selected associations and types fixed. GTSAM Levenberg–Marquardt jointly
+minimizes the sum of half the squared, whitened residuals for all poses
+and confirmed landmarks. A direct observation at a fully fixed receiver
+contributes a constant cost. Invalid trial geometry incurs a large penalty.
 
-```text
-½ ‖x‖² + ½ Σᵢ ‖Lᵢ⁻¹ (hᵢ(x) − zᵢ)‖²,    Lᵢ Lᵢᵀ = Rᵢ.
-```
+`solver.stats` reports the initial and final costs, iteration count and
+convergence flag. The relative and absolute cost tolerances are 1e−8
+and 1e−9. A finite, non-increasing final cost within numerical tolerance
+and termination below both the 50-iteration limit and the damping limit
+set `converged=True`. The flag is shared by the whole sequence.
 
-The sum includes each assigned observation once, with wrapped azimuth
-errors. The direct-path fit initializes the joint solve. Damped Gauss–Newton
-uses analytic derivatives and rejects steps with invalid geometry or higher
-cost. `solver.stats` records the starting cost, final cost, number of
-accepted steps and convergence flag for this joint fit. Each estimate
-shares that flag. If the solve exhausts 50 iterations or fails to find
-an acceptable step before meeting a stopping tolerance, it returns the
-last accepted solution with `converged=False`.
+`solve` returns one `Estimate` per input scan in order. The
+`bundle_association` field, saved as `ba.paths` in `estimates.jsonl`,
+gives the source for each row. BA labels the first observation of a
+confirmed track with its selected type and hit count one. Unconfirmed
+rows are labelled clutter. A reported landmark uses its full-batch
+coordinates and covariance from its reporting frame onward. Later
+observations can refine earlier poses, so the [frame comparison](frame-results.md)
+labels BA separately from the six online filters.
 
-`solve` returns one `Estimate` per scan in input order. Its
-`bundle_association` identifies the source of each input row, also saved
-as `ba.paths` in `estimates.jsonl`. A landmark appears in the reported
-map from its third assigned observation onward by default. The Python
-argument `min_hits` controls both track selection and reporting, with a
-minimum of two. Later scans can refine even the first pose and the
-coordinates of already reported landmarks.
-
-The final fit holds assignments and types fixed. A wrong match can affect
-the entire trajectory. Covariances come from the inverse linearized normal
-matrix projected into pose and landmark coordinates, conditional on those
-choices. The dense solve and comparison of candidates across scans can be
-costly for long sequences. The [frame comparison](frame-results.md) labels
-BA separately because it has access to future scans.
+GTSAM computes local Gaussian marginals at the final solution. The
+[receiver projection](../radio_slam/shared/gtsam_factors.py) propagates
+uncertainty through any exact motion constraints. For both solvers,
+uncertainty is conditional on the chosen assignments. An incorrect
+match can bias several poses. Unit landmark weights indicate hard track
+selections. Convergence alone cannot verify the assignments.
 
 ## Receiver proposals and resampling
 

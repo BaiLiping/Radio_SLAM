@@ -13,7 +13,7 @@ from radio_slam.experiments.simulation import demo_config, simulate
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_benchmark_offers_ba_without_gtsam():
+def test_benchmark_skips_both_graph_methods_without_gtsam():
     subprocess.run(
         [
             sys.executable,
@@ -23,12 +23,10 @@ def test_benchmark_offers_ba_without_gtsam():
 import sys
 sys.modules["gtsam"] = None
 from scripts import benchmark
-from radio_slam.experiments.simulation import simulate
-assert "isam2" not in benchmark.CASES
-assert "ba" in benchmark.CASES
-benchmark.CASES = ("motion", "ba")
-benchmark.simulate = lambda config, seed: simulate(config, seed=seed, frames=5)
-assert [r["case"] for r in benchmark.trial(300)] == ["motion", "ba"]
+from radio_slam.experiments import comparison
+from radio_slam.model import PARTICLE_FILTERS
+assert comparison.CASES == PARTICLE_FILTERS
+assert benchmark.CASES == ("motion", "direct", "pmbm-prior", *PARTICLE_FILTERS)
 """,
         ],
         cwd=ROOT,
@@ -37,6 +35,7 @@ assert [r["case"] for r in benchmark.trial(300)] == ["motion", "ba"]
 
 
 def test_standalone_ba_uses_unlabelled_scans_and_scores_its_own_solution(monkeypatch):
+    pytest.importorskip("gtsam")
     monkeypatch.syspath_prepend(str(ROOT))
     from scripts import benchmark
 

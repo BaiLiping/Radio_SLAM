@@ -6,16 +6,25 @@ uses **2D positions, yaw and a synchronized clock**. The synthetic lap uses
 3D geometry with elevation observations and an uncertain starting pose.
 
 The default method is [GTSAM iSAM2](docs/method.md#gtsam-isam2).
+**Both iSAM2 and standalone bundle adjustment (BA) use global nearest neighbour
+(GNN) data association.** For each scan, the [shared GNN code](radio_slam/shared/gnn.py)
+gates matches by Mahalanobis distance and selects the highest-scoring
+one-to-one assignment. A path can match at most one source, and each
+source can claim at most one path. Misses, new landmarks and clutter are
+allowed. The two methods predict poses and landmarks independently, so
+their assignments can differ.
+
 All methods use [Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0)
 for Gaussian states, sensor geometry and scoring. The particle methods use [RFS_Filters](https://github.com/BaiLiping/RFS_Filters)
-and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations. This is not directly from the authors of those papers but just call previous open sourced filters. 
+and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations.
+We integrated these public filters independently of the original paper authors.
 
 **[Find the code for each SLAM method](radio_slam/README.md)** or follow a filter link below.
 
 | Filter | Package | How the map informs the receiver |
 | --- | --- | --- |
-| [`isam2`](radio_slam/isam2/smoother.py) (default) | GTSAM 4.3 | Match unlabelled paths and jointly update the trajectory and map. |
-| [`ba`](radio_slam/bundle.py) (offline) | NumPy and SciPy | Associate paths across the lap and jointly fit every pose and landmark. |
+| [`isam2`](radio_slam/isam2/smoother.py) (default) | GTSAM 4.3 | Use GNN and update the trajectory and map incrementally. |
+| [`ba`](radio_slam/bundle.py) (offline) | GTSAM 4.3 | Use GNN and jointly fit all poses and landmarks with batch Levenberg–Marquardt. |
 | [`pmbm`](radio_slam/pmbm_slam/filter.py) | RFS_Filters | Score each receiver particle using up to `max_hypotheses` joint assignment hypotheses (12 in the demo). |
 | [`gnn-pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Keep one highest-weight joint hypothesis per receiver particle. |
 | [`pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
@@ -48,8 +57,8 @@ their uncertainties, along with the prior and motion controls.
 | GNN-PMB, 1 hypothesis | 10 | 0.856 | 576.41 |
 | RBP-PMBM, up to 10 hypotheses | 10 | 0.816 | 742.71 |
 | RBP-PMBM, up to 20 hypotheses | 10 | 0.816 | 758.08 |
-| iSAM2 online | 1,000 | 0.145 | 30.60 |
-| Standalone bundle adjustment (offline) | 1,000 | 0.076 | — |
+| iSAM2 online | 1,000 | 0.145 | 30.80 |
+| Standalone bundle adjustment (offline) | 1,000 | 0.069 | — |
 
 We computed position RMSE over 40 steps per trial and averaged across
 trials. The particle methods used 2,000 particles with the same ten seeds.
@@ -57,11 +66,12 @@ Hypothesis limits apply per particle. We measured runtime separately on one
 CPU core using the first 40-scan trajectory, including map readout.
 
 **Online iSAM2 and standalone bundle adjustment (BA)** used the same
-40,000 scans. Each method made its own path associations. BA used the
-whole lap and took **58.8 ms per 40-scan solve**, including map readout.
-At frame 1, position RMSE across trials was 0.429 m for iSAM2 and 0.072 m
-for BA. By frame 40, it was 0.068 m for iSAM2 and 0.103 m for BA.
-Both final landmark counts were correct on 32 laps for iSAM2 and 499 for BA.
+40,000 scans. Each method ran GNN independently. BA used the
+whole lap and took **479.3 ms per 40-scan solve**, including map readout.
+At frame 1, position RMSE across trials was 0.429 m for iSAM2 and 0.082 m
+for BA. By frame 40, it was 0.068 m for iSAM2 and 0.075 m for BA.
+Both final landmark counts were correct on 32 laps for iSAM2 and 30 for BA.
+Three BA runs reached the 50-iteration limit and remain in the averages.
 
 [Results and configuration](Replication/WAVEFORM.md#isam2-and-offline-bundle-adjustment)
 · [Per-trial results](Replication/outputs/waveform/graph_trials.csv)
@@ -91,8 +101,8 @@ radio-slam demo --output results/lap --plot
 
 A standard install includes [GTSAM 4.3.0](https://pypi.org/project/gtsam/4.3.0/#files)
 on supported Linux and macOS systems with CPython 3.11–3.14. On Python 3.10
-or systems without GTSAM, select a particle method such as `--filter pmbm`
-or run standalone bundle adjustment with `--filter ba`.
+or systems without GTSAM, select a particle method such as `--filter pmbm`.
+Both iSAM2 and standalone BA require GTSAM.
 
 The iSAM2 backend checks whether each path is direct, comes from an
 existing or new landmark, or is clutter. A second matching observation adds a
@@ -103,8 +113,11 @@ The reporting threshold leaves the pose update unchanged.
 ### Standalone bundle adjustment
 
 Run [bundle adjustment](radio_slam/bundle.py) directly on unlabelled scans
-and motion controls. It uses the receiver prior, builds its own map and fits
-the full trajectory offline. It works without GTSAM or an iSAM2 run.
+and motion controls. BA runs GNN on each scan, then passes the selected
+observations, motion constraints and priors to GTSAM’s
+[`LevenbergMarquardtOptimizer`](https://github.com/borglab/gtsam/blob/4.3.0/gtsam/nonlinear/LevenbergMarquardtOptimizer.h).
+It estimates all poses and landmarks offline without running iSAM2 or
+reading its output. GTSAM computes the marginal covariances.
 
 ```bash
 radio-slam demo --filter ba --output results/lap-ba --plot
@@ -135,13 +148,17 @@ and open it in a browser to switch between the original and expanded paths at an
 The [experiment notes](docs/indoor.md) explain the assumptions and include a separate
 test of all 10,609 components.
 
-| Experiment | Measurements across 45 frames | Results for six methods |
-| --- | ---: | --- |
-| Original representative paths | 565 | [Frame estimates](docs/indoor/canonical/frame-results.csv) |
-| Original paths plus 1,171 extra peaks | 1,736 | [Frame estimates](docs/indoor/expanded/frame-results.csv) |
-| MATLAB strongest beam + IEEE 99% | 267 | [Frame estimates](docs/indoor/tables/combined/frame-results.csv) |
+**Position RMSE over 45 survey frames** is shown below for the two GTSAM
+methods. Both use global nearest neighbour (GNN) to assign paths in 2D.
+iSAM2 reports each pose online. BA fits the entire survey in one batch.
 
-![2D position errors and RMSE for six SLAM methods using original, expanded and combined MATLAB strongest beam plus IEEE 99% inputs](docs/indoor/comparison.png)
+| Input | Paths | iSAM2 (m) | Standalone BA (m) | All seven methods |
+| --- | ---: | ---: | ---: | --- |
+| Original representative paths | 565 | 0.246 | 0.259 | [Frame estimates](docs/indoor/canonical/frame-results.csv) |
+| Original paths plus 1,171 extra peaks | 1,736 | 0.220 | 0.198 | [Frame estimates](docs/indoor/expanded/frame-results.csv) |
+| MATLAB strongest beam + IEEE 99% | 267 | 0.213 | 0.243 | [Frame estimates](docs/indoor/tables/combined/frame-results.csv) |
+
+![2D position errors and RMSE for seven SLAM methods using original, expanded and combined MATLAB strongest beam plus IEEE 99% inputs](docs/indoor/comparison.png)
 
 [Original vs. expanded per-frame changes](docs/indoor/peak-impact.csv) · [Paired survey summary](docs/indoor/summary.csv)
 
@@ -157,7 +174,7 @@ python scripts/plot_indoor.py results/indoor --tables results/indoor-tables
 ```
 
 Open `results/indoor/index.html` to step through the new run.
-Each of the six filters receives the same scans and exact survey increments
+Each of the seven methods receives the same scans and exact survey increments
 within each run. These increments already reproduce the surveyed route, so the
 errors measure deviations under the assumed process noise and radio updates.
 
@@ -175,15 +192,15 @@ later observations.
 ![Position, height, heading, clock bias, 3D map errors, height uncertainty and correct landmark counts over 40 frames](docs/frame-results.png)
 
 Across the [30 synthetic laps](docs/validation.md), 3D position RMSE was
-**0.551 m for iSAM2** and **0.319 m for standalone BA**. Height RMSE was
+**0.551 m for iSAM2** and **0.313 m for standalone BA**. Height RMSE was
 0.341 m and 0.245 m, respectively. At frame 40, position RMSE was 0.290 m
-for iSAM2 and 0.371 m for BA. Both reported four virtual anchors and four
+for iSAM2 and 0.289 m for BA. Both reported four virtual anchors and four
 scatterers on all 30 laps by frame 38.
 
 Regenerate the tables, plot and CSV files with
 `radio-slam compare --jobs 4 --output results/comparison`. The
 [trial records](docs/trial-frames.csv) include 7,200 online and 1,200 offline estimates.
-Without GTSAM the comparison runs the five particle methods and standalone BA.
+Without GTSAM the comparison runs the five particle methods.
 
 ## Replay a lap
 

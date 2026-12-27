@@ -48,7 +48,7 @@ fingerprints and recomputes pose errors against the reference trajectories.
 | Method | Position RMSE (m) | Heading RMSE (°) | Clock RMSE (m) | Final VA GOSPA (m) | Final SP GOSPA (m) | Both counts correct |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Online iSAM2](outputs/waveform/isam2.npz) | 0.144795 | 0.2207 | 0.1063 | 19.283 | 18.109 | 32/1,000 |
-| [Standalone BA, offline](outputs/waveform/ba.npz) | 0.076262 | 0.2039 | 0.0504 | 2.552 | 10.723 | 499/1,000 |
+| [Standalone BA, offline](outputs/waveform/ba.npz) | 0.068838 | 0.2021 | 0.0444 | 19.444 | 18.603 | 30/1,000 |
 
 **iSAM2** reports each pose when that scan arrives. Its initial and recurring
 birth masses are (4, 4) and (0.05, 0.05). The particle methods use zero
@@ -57,25 +57,35 @@ the first scan. With the particle settings, a [ten-trial control](outputs/wavefo
 averaged 0.166 m online, compared with 0.142 m on those same ten inputs
 with the iSAM2 defaults.
 
-**[Standalone BA](../docs/method.md#offline-bundle-adjustment)** uses only the
-receiver prior, station geometry, controls and observed paths. It first fits
-a trajectory using gated direct paths, then groups repeated observations
-to propose landmarks. It fits the poses and landmark coordinates together
-with those assignments fixed. This solver uses NumPy and SciPy and runs
-without iSAM2 or GTSAM. All 1,000 joint fits converged within 26 accepted steps.
-Both methods keep receiver height fixed, report a landmark from its third
-match and use the same spatial map reduction as the other waveform runs.
+**Both iSAM2 and [standalone BA](../docs/method.md#offline-bundle-adjustment)**
+use [global nearest neighbour (GNN) data association](../radio_slam/shared/gnn.py)
+once per nonempty scan. The station, tentative tracks and confirmed landmarks
+compete for observations in a single one-to-one assignment. Both methods
+allow missed detections, new paths and clutter. iSAM2 uses joint graph
+marginals for gating. BA makes its own predictions from motion controls,
+matched direct paths and local landmark estimates, treating receiver and
+landmark errors as independent during association.
 
-BA had lower trajectory RMSE on 969 of the 1,000 paired laps. The mean
-difference (online iSAM2 minus BA) was 0.0685 m with a [95% paired t interval](outputs/waveform/paired.csv)
-of 0.0660 to 0.0710 m. BA uses later observations to refine early poses.
-At frame 1 the position RMSE across trials was 0.429 m for iSAM2 and
-0.072 m for BA. At frame 40 iSAM2 had the lower RMSE, 0.068 m versus 0.103 m.
-The comparison reflects both access to later scans and different associations.
+BA uses GTSAM 4.3 to jointly optimize the poses and landmarks with the GNN
+assignments held fixed. It uses no iSAM2 estimates or associations. A second
+hit confirms a landmark and inserts both raw observations. Both methods
+keep height fixed, report a point from its third match, and use the same
+map reduction as the other waveform runs. BA reached the 50-iteration limit
+on seeds 529116, 529247 and 529893. We retained all three results and
+flagged them in [the trial records](outputs/waveform/graph_trials.csv).
+
+BA had lower trajectory RMSE on 992 of 1,000 paired laps. The mean
+difference (online iSAM2 minus BA) was 0.0760 m with a [95% paired t interval](outputs/waveform/paired.csv)
+of 0.0736 to 0.0783 m. At frame 1 the position RMSE across trials was
+0.429 m for iSAM2 and 0.082 m for BA. At frame 40 iSAM2 had the lower
+RMSE, 0.068 m versus 0.075 m. BA can use later observations to refine
+earlier poses. Its map counts were still often wrong. At frame 40, BA
+reported a mean of 6.111 virtual anchors and 2.234 scatterers, against
+four of each in the scene.
 
 On the first trajectory, [three single-core replays](time_graphs.py) after
-warm-up averaged [30.60 ms per online iSAM2 scan](outputs/waveform/isam2_timing.csv)
-and [58.8 ms per complete BA lap](outputs/waveform/ba_timing.csv).
+warm-up averaged [30.80 ms per online iSAM2 scan](outputs/waveform/isam2_timing.csv)
+and [479.3 ms per complete BA lap](outputs/waveform/ba_timing.csv).
 Both include association, estimation and map readout. BA needs the entire
 lap before it returns any estimates. Dividing its runtime by 40 gives
 amortized cost only. The archives store parallel batch timings separately.
@@ -99,7 +109,8 @@ python -m Replication.environment --jobs 10
 python -m Replication.run --scenario waveform --family rbp gnn cap10 --jobs 10
 python -m Replication.run --scenario waveform --family ek --jobs 12
 taskset --cpu-list 10 python -m Replication.timing --scenario waveform
-python -m Replication.graph_trials --jobs 12
+python -m Replication.graph_trials --method isam2 --jobs 11
+python -m Replication.graph_trials --method ba --jobs 8
 taskset --cpu-list 10 python -m Replication.time_graphs
 python -m Replication.verify_waveform --jobs 6
 python -m Replication.wave_report

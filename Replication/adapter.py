@@ -19,11 +19,11 @@ from rfs_filters.util.mixture import Component
 from scipy.linalg import block_diag
 
 from radio_slam import Estimate, Landmark, Mode
-from radio_slam.isam2.factors import motion_model
 from radio_slam.pmbm_slam import ConditionalMapFilter
 from radio_slam.pmbm_slam.association import _marked_tomb, pmbm_update
 from radio_slam.pmbm_slam.tracks import _predict_track, extract
 from radio_slam.shared.geometry import residual, wrap
+from radio_slam.shared.gtsam_factors import motion_model
 from radio_slam.shared.likelihoods import KINDS, station
 
 from .geometry import birth, path

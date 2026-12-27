@@ -68,20 +68,20 @@ def test_table_preserves_source_frame_and_rounded_ties(laps):
         dict(r, frame_id=27, time_s=13.5, position_error_m=x)
         for r, x in zip(
             laps[0][: len(CASES)],
-            (*[1.1231, 1.1233, 1.124, 1.8, 2.0, 1.9][: len(FILTERS)], 0.1),
+            [1.1231, 1.1233, 1.124, 1.8, 2.0, 1.9, 0.1][: len(CASES)],
             strict=True,
         )
     ]
     assert comparison_table(rows, "position_error_m").splitlines()[-1] == (
         "| 27 | 13.5 | **1.123** | **1.123** | 1.124 | 1.800 | 2.000 |"
-        + (" 1.900 |" if "isam2" in FILTERS else "")
-        + " 0.100 |"
+        + (" 1.900 | 0.100 |" if "isam2" in FILTERS else "")
     )
 
 
 def test_batch_case_matches_an_independent_solve_without_online_filters(monkeypatch):
     from dataclasses import replace
 
+    pytest.importorskip("gtsam")
     from radio_slam import BundleAdjustment
     from radio_slam.experiments import comparison
     from radio_slam.experiments.simulation import simulate
@@ -113,7 +113,7 @@ def test_batch_case_matches_an_independent_solve_without_online_filters(monkeypa
             assert row["va"] == row["sp"] == 0
 
 
-def test_comparison_includes_ba_without_gtsam(tmp_path, monkeypatch):
+def test_comparison_omits_both_graph_methods_without_gtsam(tmp_path, monkeypatch):
     import sys
 
     from radio_slam.experiments import comparison
@@ -121,17 +121,41 @@ def test_comparison_includes_ba_without_gtsam(tmp_path, monkeypatch):
 
     monkeypatch.setitem(sys.modules, "gtsam", None)
     monkeypatch.setattr(comparison, "FILTERS", PARTICLE_FILTERS)
-    monkeypatch.setattr(comparison, "CASES", (*PARTICLE_FILTERS, BA))
+    monkeypatch.setattr(comparison, "CASES", PARTICLE_FILTERS)
     config = demo_config(
         particles=5, initial_candidates=3, motion_candidates=2, bp_landmark_particles=7
     )
     demo = run_lap((7, 123), frames=2, config=config)
     summary = summarize(run_lap((300, 1300), frames=2, config=config))
-    assert {r["case"] for r in summary} == {*PARTICLE_FILTERS, BA}
+    assert {r["case"] for r in summary} == set(PARTICLE_FILTERS)
     comparison.write_report(tmp_path, summary, demo, 300, 1)
     report = (tmp_path / "frame-results.md").read_text()
     assert "5 online filters" in report
-    assert "iSAM2" not in report and "BA (offline)" in report
+    assert "iSAM2" not in report and "BA (offline)" not in report
+    assert "bundle adjustment" not in report.lower()
+
+
+def test_particle_only_figure_omits_both_graph_methods(tmp_path, monkeypatch, laps):
+    pytest.importorskip("matplotlib")
+    from matplotlib.figure import Figure
+
+    from radio_slam.experiments import comparison
+    from radio_slam.model import PARTICLE_FILTERS
+
+    monkeypatch.setattr(comparison, "FILTERS", PARTICLE_FILTERS)
+    monkeypatch.setattr(comparison, "CASES", PARTICLE_FILTERS)
+    rows = [r for r in laps[0] if r["case"] in PARTICLE_FILTERS]
+    labels = []
+
+    def collect_labels(fig, path):
+        labels.extend(t.get_text() for t in fig.texts)
+        labels.extend(t.get_text() for t in fig.legends[0].get_texts())
+
+    monkeypatch.setattr(Figure, "savefig", collect_labels)
+    comparison.plot_comparison(tmp_path / "frame-results.png", summarize(rows))
+    assert "5 online filters" in " ".join(labels)
+    assert "iSAM2" not in labels and "BA (offline)" not in labels
+    assert "bundle adjustment" not in " ".join(labels).lower()
 
 
 def test_compare_command_writes_separate_demo_and_paired_results(tmp_path, monkeypatch):
@@ -180,7 +204,7 @@ def test_compare_command_writes_separate_demo_and_paired_results(tmp_path, monke
     report = (tmp_path / "frame-results.md").read_text()
     assert "500–501" in report and report.count("| Frame | Time (s) |") == 8
     assert "Height RMSE" in report
-    assert "BA (offline)" in report
+    assert ("BA (offline)" in report) == ("isam2" in FILTERS)
     assert ("| iSAM2 | BA (offline) |" in report) == ("isam2" in FILTERS)
     with pytest.raises(SystemExit):
         main(args)

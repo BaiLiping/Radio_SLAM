@@ -10,12 +10,14 @@ import pytest
 from bayesian_filter.distributions import Gaussian
 from scipy.stats import multivariate_normal
 
-from radio_slam import FILTERS, RadioSLAM, Scan, available_filters
+from radio_slam import FILTERS, BundleAdjustment, RadioSLAM, Scan, available_filters
 from radio_slam.__main__ import main
 from radio_slam.experiments.indoor import indoor_config, load_indoor
 from radio_slam.io import read_config, read_scans, scan_record, write_csv, write_json
 from radio_slam.shared.geometry import measurement, move, residual
 from radio_slam.shared.likelihoods import _fit_birth, gaussian_hits
+
+INDOOR_METHODS = (*FILTERS, "ba")
 
 
 @pytest.fixture
@@ -183,17 +185,25 @@ def test_indoor_cli_and_replay(indoor, tmp_path):
             "91",
         ]
     )
-    assert "__EXPERIMENT__" not in (out / "index.html").read_text()
+    html = (out / "index.html").read_text()
+    assert "__EXPERIMENT__" not in html
+    assert "BA (offline)" in html and "iSAM2" in html
+    payload = json.loads(html.split("const data=", 1)[1].split(";\n", 1)[0])
+    assert [r["method"] for r in payload["runs"]["canonical"]["summary"]] == list(
+        INDOOR_METHODS
+    )
+    table = list(csv.DictReader((out / "position-errors-m.csv").read_text().splitlines()))
+    assert len(table) == 3 and all(set(INDOOR_METHODS) <= row.keys() for row in table)
     rows = list(csv.DictReader((out / "frame-results.csv").read_text().splitlines()))
-    assert len(rows) == len(FILTERS) * 3
+    assert len(rows) == len(INDOOR_METHODS) * 3
     for frame in range(3):
         group = [r for r in rows if int(r["frame_id"]) == frame]
-        assert [r["method"] for r in group] == list(FILTERS)
+        assert [r["method"] for r in group] == list(INDOOR_METHODS)
         assert all(int(r["paths"]) == (0 if frame == 1 else 2) for r in group)
     scans = list(read_scans(out / "scans.jsonl"))
     assert [s.measurements.shape[1] for s in scans] == [3, 3, 3]
     assert all("rx_x_m" not in scan_record(s) for s in scans)
-    for method in FILTERS:
+    for method in INDOOR_METHODS:
         config, seed = read_config(out / method / "config.json")
         assert seed == 91 and config.filter_name == method
         assert config.initial_std == (0.0,) * 4
@@ -201,12 +211,33 @@ def test_indoor_cli_and_replay(indoor, tmp_path):
         header = (out / method / "trajectory.csv").read_text().splitlines()[0].split(",")
         assert "z_m" not in header and "height_std_m" not in header
         assert "heading_rad" in header and "clock_m" in header
-        replay = RadioSLAM(config, seed=seed)
-        expected = [
-            json.loads(line)["mean"]
+        saved = [
+            json.loads(line)
             for line in (out / method / "estimates.jsonl").read_text().splitlines()
         ]
-        np.testing.assert_allclose([replay.step(s).mean for s in scans], expected)
+        if method == "ba":
+            estimates = BundleAdjustment(config).solve(scans)
+            assert all("ba" in row and "isam2" not in row for row in saved)
+        else:
+            replay = RadioSLAM(config, seed=seed)
+            estimates = [replay.step(s) for s in scans]
+        np.testing.assert_allclose([e.mean for e in estimates], [r["mean"] for r in saved])
+
+
+def test_indoor_bundle_runs_without_an_online_solver(indoor, tmp_path, monkeypatch):
+    pytest.importorskip("gtsam")
+    from radio_slam.experiments import indoor_comparison
+
+    def unexpected_online_solver(*args, **kwargs):
+        pytest.fail("BA must solve the scans independently of the online methods")
+
+    monkeypatch.setattr(indoor_comparison, "RadioSLAM", unexpected_online_solver)
+    data = load_indoor(indoor)
+    config = indoor_config(data, filter_name="ba")
+    rows = indoor_comparison._track((tmp_path / "ba", config, 91, data.scans))
+    assert [r["frame_id"] for r in rows] == [0, 1, 2]
+    assert all(r["method"] == "ba" and r["ess"] is None for r in rows)
+    np.testing.assert_allclose([rows[0]["x_m"], rows[0]["y_m"]], config.initial_mean[:2])
 
 
 def test_planar_assignment_and_motion_jacobian():
@@ -282,13 +313,14 @@ def test_expanded_inputs_and_paired_comparison(indoor, tmp_path):
     )
     assert (out / "index.html").is_file()
     impact = list(csv.DictReader((out / "peak-impact.csv").read_text().splitlines()))
-    assert len(impact) == 3 * len(FILTERS)
+    assert len(impact) == 3 * len(INDOOR_METHODS)
+    assert [r["method"] for r in impact if r["frame_id"] == "0"] == list(INDOOR_METHODS)
     for row in impact:
         assert row["extra_peaks"] == "1"
         assert float(row["change_xy_m"]) == pytest.approx(
             float(row["expanded_xy_m"]) - float(row["original_xy_m"])
         )
-    for name in FILTERS:
+    for name in INDOOR_METHODS:
         assert read_config(out / "expanded" / name / "config.json") == read_config(
             out / "canonical" / name / "config.json"
         )
@@ -425,12 +457,12 @@ def test_compare_path_tables_and_combined_run(indoor, tmp_path):
             "--output",
             str(out),
             "--particles",
-            "5",
+            "6",
         ]
     )
     rows = list(csv.DictReader((out / "summary.csv").read_text().splitlines()))
     assert {(r["paths"], r["method"]) for r in rows} == {
-        (k, m) for k in TABLE_RUNS for m in FILTERS
+        (k, m) for k in TABLE_RUNS for m in INDOOR_METHODS
     }
     assert not (out / "peak-impact.csv").exists()
     assert (out / "index.html").is_file()
@@ -446,6 +478,30 @@ def test_compare_path_tables_and_combined_run(indoor, tmp_path):
     assert {
         k for k in metadata["sha256"] if k.endswith(".csv") and k.startswith("path_sets/")
     } == {"path_sets/ieee-p99.csv", "path_sets/iq-strongest.csv"}
+
+
+def test_indoor_plot_aligns_seven_methods_from_all_sources(tmp_path):
+    import runpy
+    from pathlib import Path
+
+    pytest.importorskip("matplotlib")
+    plotting = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "plot_indoor.py"))
+    for source in ("canonical", "expanded", "tables/combined"):
+        folder = tmp_path / source
+        folder.mkdir(parents=True)
+        write_json(folder / "config.json", {"filter_seed": 123})
+        rows = [
+            dict(method=name, frame_id=i, position=i + 1, paths=3, position_error_m=i / 10)
+            for name in reversed(INDOOR_METHODS)
+            for i in [3, 0, 1]
+        ]
+        write_csv(folder / "frame-results.csv", rows)
+        frames, _, _, _, errors = plotting["read_run"](folder)
+        assert frames == [0, 1, 3]
+        assert set(errors) == set(INDOOR_METHODS)
+        np.testing.assert_allclose(errors["ba"], [0, 0.1, 0.3])
+    plotting["plot"](tmp_path)
+    assert (tmp_path / "comparison.png").read_bytes().startswith(b"\x89PNG")
 
 
 def test_combined_replaces_only_the_closest_wrapped_match(indoor):

@@ -34,17 +34,19 @@ possible direct path, with no landmarks or spatial clutter model. The PMBM
 prior-sampling case draws one proposal from the prior or motion transition.
 The other particle filters use guided sampling. Both BP modes use one association
 graph per scan and initialize their shared map from the full set of prior
-candidates. iSAM2 uses a discrete MAP assignment and incremental smoothing
-without particle sampling. Online scores use each estimate as it stood at
-the end of its scan.
+candidates. iSAM2 updates its trajectory and map incrementally. Online scores
+use each estimate as it stood at the end of its scan.
 
-**BA (offline)** uses a separate [bundle adjustment solver](../radio_slam/bundle.py).
-It starts from
-the same prior, controls and 40 unlabelled scans, makes its own associations
-and jointly estimates the receiver trajectory and landmarks. Each landmark
-enters the reported map on its third assigned observation. Its coordinates
-and the pose estimates can use observations from later in the lap.
-The solver runs independently of iSAM2 and works without GTSAM.
+Both iSAM2 and **BA (offline)** use GTSAM and the same
+[global nearest neighbour (GNN) assignment](../radio_slam/shared/gnn.py).
+They make their own decisions on the same unlabelled scans. iSAM2 uses the
+joint uncertainty of the current pose and landmarks. The independent
+[bundle adjustment solver](../radio_slam/bundle.py) uses the controls and
+direct paths to initialize the poses, and treats pose and landmark errors
+as independent during association. It then holds the assignments fixed and
+jointly optimizes the trajectory and landmarks over all 40 scans.
+Each landmark enters the reported map on its third assigned observation.
+BA can use later observations to refine earlier coordinates and uncertainties.
 
 Position, height, heading and clock entries are root mean squared errors over
 1,200 estimates. Position includes all three axes. Height isolates the
@@ -68,11 +70,13 @@ scatterers. Correct counts alone do not guarantee accurate locations.
 | BP-EKF | 1.036 | 0.780 | 0.361 | 0.554 | 3.277 | 1.885 | 29/30 |
 | BP-PF | 1.177 | 0.869 | 0.385 | 0.638 | 3.581 | 2.101 | 29/30 |
 | iSAM2 | 0.551 | 0.341 | 0.280 | 0.336 | 0.965 | 0.741 | 30/30 |
-| BA (offline) | 0.319 | 0.245 | 0.200 | 0.134 | 0.965 | 0.759 | 30/30 |
+| BA (offline) | 0.313 | 0.245 | 0.200 | 0.125 | 0.965 | 0.747 | 30/30 |
 
-BA had lower position RMSE than online iSAM2 on all 30 laps. Both methods
-reported the correct final counts on every lap. Their final VA scores
-were within 0.001 m of each other. iSAM2 had 0.018 m lower final SP error.
+BA converged on all 30 laps and the separate demo. Its full-trajectory
+position RMSE was lower than online iSAM2 on all 30 laps. At frame 40,
+when both methods had processed the complete lap, position RMSE was
+0.289 m for BA and 0.290 m for iSAM2. Both reported the correct final
+landmark counts on every lap.
 
 The five particle methods reported one fewer virtual anchor on seed 302.
 PMBM, GNN-PMB and PMB also reported one fewer scatterer on seed 323.
@@ -105,11 +109,10 @@ The map scores use the complete reference map, including scatterers that
 have yet to come into range. In the 30 synthetic laps the fourth scatterer
 first entered the 50 m visibility radius at frame 27 in 19 laps and frame
 28 in the other 11. Each particle method had both counts correct in 17 laps
-at frame 27 and 28 laps at frame 28. With its three-hit reporting rule,
-iSAM2 first reported both counts correctly in 11 laps at frame 29,
-23 laps at frame 30 and all 30 laps at frame 38. BA reported both counts
-correctly in 10, 22 and 30 laps at those same frames. Visibility was
-checked from the reference trajectory after estimation.
+at frame 27 and 28 laps at frame 28. With a three-hit reporting rule,
+iSAM2 and BA each reported both counts correctly in 11 laps at frame 29,
+23 laps at frame 30 and all 30 laps at frame 38. Visibility was checked
+from the reference trajectory after estimation.
 
 ### What the iSAM2 and BA checks cover
 
@@ -119,10 +122,17 @@ differences and check a known Gaussian posterior with correlated radio
 noise. They also test a revisited scatterer without a direct path and
 independently permute measurement rows along with their covariances.
 
-The [benchmark tests](../tests/test_benchmark.py) run BA without GTSAM
-and independently check its trajectory score.
+The [batch tests](../tests/test_bundle.py) check that both solvers call the
+same GNN once per nonempty scan, no row is reused and BA runs GTSAM
+Levenberg–Marquardt independently. They verify the batch graph's
+Jacobians and marginals in 2D and 3D.
 
-Reshuffling all scans in seeds 300–329 preserved the inferred matches for
+The [benchmark tests](../tests/test_benchmark.py) check that BA runs
+independently of the online estimators and verify its trajectory score.
+The [CLI tests](../tests/test_bundle_cli.py) cover BA replay and the
+installation message when GTSAM is unavailable.
+
+For iSAM2, reshuffling all scans in seeds 300–329 preserved the inferred matches for
 all 7,306 input paths after accounting for the new birth row indices.
 Maximum differences in pose components, pose covariance entries and
 reported landmark coordinates were below 10⁻¹².
@@ -141,7 +151,7 @@ incoming messages, the receiver weights and the existence update. A second
 check sums every receiver and landmark particle pair with different cloud
 sizes, a visibility cutoff and correlated measurement noise. The
 [replay checks](../tests/test_replay.py) exercise the same file format and
-source frame IDs across all six methods.
+source frame IDs across all six online methods.
 
 ## Reproduce the results
 
@@ -162,6 +172,7 @@ radio-slam compare --jobs 4 --output results/comparison
 
 The second command regenerates the frame tables, plot and three CSV files.
 It requires the plotting extra. The two commands can run independently.
+Without GTSAM, both commands omit iSAM2 and BA.
 
 ## Replay saved scans
 
@@ -178,4 +189,4 @@ cmp results/lap41/estimates.jsonl results/replayed41/estimates.jsonl
 
 With the demo's 0.5 s sampling interval, frame 40 is at 20 s and frame 41
 is at 20.5 s. The [replay checks](../tests/test_replay.py) verify that
-appending frame 41 preserves the preceding 40 estimates for all six methods.
+appending frame 41 preserves the preceding 40 estimates for all six online methods.

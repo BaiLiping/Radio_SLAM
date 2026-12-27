@@ -14,8 +14,7 @@ def test_replay_one_solver_without_using_the_other(method, monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("A standalone replay cannot initialize the other solver")
 
-    if method == "isam2":
-        pytest.importorskip("gtsam")
+    pytest.importorskip("gtsam")
     monkeypatch.setattr(
         graph_trials, "RadioSLAM" if method == "ba" else "BundleAdjustment", forbidden
     )

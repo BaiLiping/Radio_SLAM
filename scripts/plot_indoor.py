@@ -10,9 +10,9 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 
-from radio_slam.experiments.comparison import NAMES
+from radio_slam.experiments.comparison import BA, NAMES
 
-METHODS = ("isam2", "pmbm", "gnn-pmb", "pmb", "bp-ekf", "bp-pf")
+METHODS = ("isam2", BA, "pmbm", "gnn-pmb", "pmb", "bp-ekf", "bp-pf")
 # Legend and RMSE values use the same order in every panel.
 SOURCES = {
     "canonical": ("Original", "#1e4d7b", "--", None),
@@ -22,7 +22,7 @@ SOURCES = {
 
 
 def read_run(folder):
-    """Align the six trajectories by frame ID, independent of the CSV row order."""
+    """Align the seven trajectories by frame ID, independent of the CSV row order."""
     with (folder / "frame-results.csv").open(encoding="utf-8") as file:
         rows = list(csv.DictReader(file))
     frames = sorted({int(row["frame_id"]) for row in rows})
@@ -52,6 +52,43 @@ def read_run(folder):
     return frames, positions, settings, sum(counts), errors
 
 
+def _rmse_table(ax, runs, ink):
+    """Use the last panel for whole-survey RMSE in the same source colours."""
+    ax.set_axis_off()
+    ax.set_title("Position RMSE (m)", loc="left", fontsize=14, weight="bold", pad=13, color=ink)
+    columns = np.linspace(0.5, 0.97, len(runs))
+    labels = {"canonical": "Original", "expanded": "Expanded", "combined": "Combined"}
+    for x, name in zip(columns, runs, strict=True):
+        ax.text(
+            x,
+            0.95,
+            labels[name],
+            ha="right",
+            color=SOURCES[name][1],
+            weight="bold",
+            transform=ax.transAxes,
+            fontsize=11,
+        )
+    for i, method in enumerate(METHODS):
+        y = 0.81 - i * 0.13
+        ax.plot([0, 1], [y + 0.09] * 2, color="#dde6ed", lw=0.8, transform=ax.transAxes)
+        ax.text(
+            0, y, NAMES[method], color=ink, va="center", transform=ax.transAxes, fontsize=11
+        )
+        for x, run in zip(columns, runs.values(), strict=True):
+            rmse = np.sqrt(np.mean(run[-1][method] ** 2))
+            ax.text(
+                x,
+                y,
+                f"{rmse:.3f}",
+                ha="right",
+                va="center",
+                color=ink,
+                transform=ax.transAxes,
+                fontsize=11,
+            )
+
+
 def plot(directory, tables=None):
     """Include the combined MATLAB and IEEE run when table results are available."""
     if tables is None and (directory / "tables").is_dir():
@@ -65,34 +102,23 @@ def plot(directory, tables=None):
         if run[:3] != (frames, positions, settings):
             raise ValueError(f"Frame, position or configuration mismatch for {key}")
     ink, muted = "#172e42", "#526675"
-    fig = Figure(figsize=(14, 11), dpi=150, facecolor="white")
+    fig = Figure(figsize=(14, 13.6), dpi=150, facecolor="white")
     FigureCanvasAgg(fig)
-    axes = fig.subplots(3, 2, sharex=True, sharey=True)
+    axes = fig.subplots(4, 2, sharex=True, sharey=True)
     fig.subplots_adjust(
-        left=0.061, right=0.97, top=0.795, bottom=0.08, hspace=0.52, wspace=0.12
+        left=0.061, right=0.97, top=0.83, bottom=0.065, hspace=0.59, wspace=0.12
     )
-    fig.text(0.05, 0.946, "2D indoor SLAM at 60 GHz", fontsize=23, weight="bold", color=ink)
+    fig.text(0.05, 0.953, "2D indoor SLAM at 60 GHz", fontsize=23, weight="bold", color=ink)
     fig.text(
         0.05,
-        0.907,
-        f"Horizontal position error (m)   /   {len(frames)} survey frames   /   Known survey increments   /   Seed {settings['filter_seed']}",
+        0.92,
+        f"Horizontal position error (m)   /   {len(frames)} survey frames   /   Known survey increments   /   Particle seed {settings['filter_seed']}",
         fontsize=12,
         color=muted,
     )
-    for ax, name in zip(axes.flat, METHODS, strict=True):
+    for ax, name in zip(axes.flat[:-1], METHODS, strict=True):
         ax.set_title(NAMES[name], loc="left", fontsize=14, weight="bold", pad=13, color=ink)
-        x0 = 1 - 0.17 * len(runs)
-        ax.text(
-            x0 - 0.02,
-            1.095,
-            "RMSE (m)",
-            ha="right",
-            va="center",
-            color=muted,
-            transform=ax.transAxes,
-            fontsize=10,
-        )
-        for j, (source, (_, _, _, count, errors)) in enumerate(runs.items()):
+        for source, (_, _, _, count, errors) in runs.items():
             label, color, style, marker = SOURCES[source]
             values = errors[name]
             ax.plot(
@@ -108,27 +134,6 @@ def plot(directory, tables=None):
                 mec="white",
                 mew=0.55,
             )
-            x = x0 + j * 0.17
-            ax.plot(
-                [x, x + 0.052],
-                [1.095] * 2,
-                color=color,
-                lw=2,
-                ls=style,
-                clip_on=False,
-                transform=ax.transAxes,
-            )
-            ax.text(
-                x + 0.155,
-                1.095,
-                f"{np.sqrt(np.mean(values**2)):.3f}",
-                ha="right",
-                va="center",
-                color=color,
-                weight="bold",
-                transform=ax.transAxes,
-                fontsize=11,
-            )
         ax.spines[:].set_visible(False)
         ax.set_axisbelow(True)
         ax.grid(axis="y", color="#dde6ed")
@@ -137,12 +142,14 @@ def plot(directory, tables=None):
         ax.margins(x=0.01)
     axes[0, 0].set_ylim(bottom=0)
     axes[0, 0].set_xticks([frames[0], *(i for i in frames[1:-1] if i % 5 == 0), frames[-1]])
-    for ax in axes[-1]:
+    _rmse_table(axes[-1, -1], runs, ink)
+    for ax in (axes[-1, 0], axes[-2, 1]):
+        ax.tick_params(labelbottom=True)
         ax.set_xlabel("Survey frame", color=muted, labelpad=9)
     fig.legend(
         *axes[0, 0].get_legend_handles_labels(),
         loc="center left",
-        bbox_to_anchor=(0.04, 0.861),
+        bbox_to_anchor=(0.04, 0.881),
         frameon=False,
         ncols=len(runs),
         fontsize=12,

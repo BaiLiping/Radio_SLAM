@@ -8,28 +8,15 @@ from gtsam import ISAM2, ISAM2Params, NonlinearFactorGraph, PriorFactorVector, V
 from gtsam.noiseModel import Gaussian as GaussianNoise
 
 from ..model import Config, Estimate, Landmark, Mode, PathMatch, Scan
+from ..shared import gnn
 from ..shared.geometry import wrap
-from ..shared.likelihoods import KINDS, birth_fits
-from .association import associate, gated_matches
 from .factors import (
     Receiver,
     initial_receiver,
     predict,
     projected_covariance,
     radio_factor,
-    radio_model,
 )
-
-
-@dataclass(frozen=True)
-class Candidate:
-    """One feasible interpretation of a first return, conditional on its receiver."""
-
-    kind: str
-    weight: float
-    point: np.ndarray
-    covariance: np.ndarray
-    derivative: np.ndarray  # sensitivity to the first receiver pose
 
 
 @dataclass(frozen=True)
@@ -40,7 +27,7 @@ class FirstHit:
     mean: np.ndarray
     observation: np.ndarray
     noise: np.ndarray
-    candidates: tuple[Candidate, ...]
+    candidates: tuple[gnn.Candidate, ...]
 
 
 @dataclass
@@ -68,39 +55,22 @@ class ISAM2SLAM:
         self.station = np.asarray(config.base_station)
         self.dim = config.dimensions
         self.pose = initial_receiver(self.engine, config)
-        self.priors = {
-            kind: Gaussian(self.station, np.eye(self.dim) * std**2)
-            for kind, std in zip(KINDS, config.prior_std, strict=True)
-        }
+        self.priors = gnn.landmark_priors(config)
         self.index = 0
         self.next_key = 0
         self.pending: dict[int, FirstHit] = {}
         self.tracks: dict[int, Track] = {}
-
-    def _births(self, scan, noise, mean):
-        config = self.config
-        masses = config.initial_mass if self.index == 1 else config.birth_mass
-        priors = {
-            kind: (self.priors[kind], np.array([mass]))
-            for kind, mass in zip(KINDS, masses, strict=True)
-            if mass > 0
-        }
-        clutter, fits = birth_fits(config, priors, mean[None], scan, noise)
-        unused = clutter[0].copy()
-        for intensity, _, _ in fits.values():
-            unused += intensity[0]
-        return unused, fits
 
     def _edges(self, scan, noise, mean, jac, unused):
         engine = self.engine
         size = len(mean)
         pose_cov = projected_covariance(engine, jac, pose_size=size)
         args = self.config, scan, noise, unused
-        yield from gated_matches(*args, 0, "BS", mean, None, pose_cov)
+        yield from gnn.gated_matches(*args, 0, "BS", mean, None, pose_cov)
         for key, track in self.tracks.items():
             joint = projected_covariance(engine, jac, {key: np.eye(self.dim)}, pose_size=size)
             point = engine.calculateEstimateVector(key)
-            yield from gated_matches(*args, key, track.kind, mean, point, joint)
+            yield from gnn.gated_matches(*args, key, track.kind, mean, point, joint)
         for key, hit in self.pending.items():
             first, previous = hit.pose.evaluate(engine.calculateEstimateVector)
             delta = first - hit.mean
@@ -114,7 +84,9 @@ class ISAM2SLAM:
                 cross = joint[:size, size:] @ d.T
                 cov = mode.covariance + d @ joint[size:, size:] @ d.T
                 pair = np.block([[pose_cov, cross], [cross.T, cov]])
-                yield from gated_matches(*args, key, mode.kind, mean, point, pair, mode.weight)
+                yield from gnn.gated_matches(
+                    *args, key, mode.kind, mean, point, pair, mode.weight
+                )
 
     def _insert(self, scan, noise, matches, paths):
         graph, values = NonlinearFactorGraph(), Values()
@@ -158,20 +130,11 @@ class ISAM2SLAM:
     def _remember(self, scan, noise, mean, paths):
         # Only unmatched rows can start a track. A single return cannot localize
         # its own receiver, and both possible path types share one birth label.
-        unused, fits = self._births(scan, noise, mean)
+        unused, fits = gnn.births(self.config, self.priors, self.index, scan, noise, mean)
         for j, path in enumerate(paths):
             if path is not None:
                 continue
-            candidates = []
-            for kind, (intensity, points, covariances) in fits.items():
-                weight = intensity[0, j] / unused[j]
-                if weight <= self.config.existence_threshold:
-                    continue
-                point = points[0, j]
-                cov = covariances[0, j]
-                _, receiver, landmark = radio_model(kind, point, mean, self.station)
-                derivative = -cov @ landmark.T @ np.linalg.solve(noise[j], receiver)
-                candidates.append(Candidate(kind, weight, point, cov, derivative))
+            candidates = gnn.hypotheses(self.config, mean, unused, fits, noise, j)
             if not candidates:
                 paths[j] = PathMatch("clutter")
                 continue
@@ -184,7 +147,7 @@ class ISAM2SLAM:
                 mean,
                 scan.measurements[j],
                 noise[j],
-                tuple(candidates),
+                candidates,
             )
             paths[j] = PathMatch("new", label, 1)
 
@@ -208,8 +171,8 @@ class ISAM2SLAM:
         noise = np.broadcast_to(noise, (len(paths), *noise.shape[-2:]))
         if paths:
             predicted, jac = self.pose.evaluate(self.engine.calculateEstimateVector)
-            unused, _ = self._births(scan, noise, predicted)
-            matches = associate(
+            unused, _ = gnn.births(self.config, self.priors, self.index, scan, noise, predicted)
+            matches = gnn.associate(
                 self._edges(scan, noise, predicted, jac, unused), dense=scan.planar
             )
             self._insert(scan, noise, matches, paths)

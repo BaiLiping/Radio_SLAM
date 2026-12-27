@@ -107,7 +107,7 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("results/benchmark.csv"))
     args = parser.parse_args()
     if "isam2" not in CASES:
-        print('Running without GTSAM. Include iSAM2 with pip install -e ".[isam2]"')
+        print('Running without GTSAM. Include iSAM2 and BA with pip install -e ".[isam2]"')
     if args.jobs < 1 or args.trials < 1 or args.first_seed < 0:
         parser.error("Use positive jobs and trials and a nonnegative first seed")
     seeds = range(args.first_seed, args.first_seed + args.trials)

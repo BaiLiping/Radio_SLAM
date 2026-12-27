@@ -12,10 +12,10 @@ from ..model import available_filters
 from ..slam import RadioSLAM
 from .simulation import demo_config, score, simulate
 
-# Only the online filters process one scan at a time. BA solves a complete lap.
+# iSAM2 and offline BA both require GTSAM, but solve independently.
 BA = "ba"
 FILTERS = available_filters()
-CASES = FILTERS + (BA,)
+CASES = FILTERS + ((BA,) if "isam2" in FILTERS else ())
 NAMES = {
     "pmbm": "PMBM",
     "gnn-pmb": "GNN-PMB",
@@ -46,8 +46,9 @@ def run_lap(seeds, *, frames=40, config=None):
         slam = RadioSLAM(replace(config, filter_name=name), seed=filter_seed)
         estimates = [slam.step(scan) for scan in scans]
         rows.extend(_frame_rows(name, estimates, truth, seed, filter_seed))
-    batch = BundleAdjustment(replace(config, filter_name=BA))
-    rows.extend(_frame_rows(BA, batch.solve(scans), truth, seed, filter_seed))
+    if BA in CASES:
+        batch = BundleAdjustment(replace(config, filter_name=BA))
+        rows.extend(_frame_rows(BA, batch.solve(scans), truth, seed, filter_seed))
     return sorted(rows, key=lambda row: row["frame_id"])
 
 
@@ -167,8 +168,10 @@ def plot_comparison(path, summary):
     fig.text(0.055, 0.95, "Radio SLAM by frame", fontweight="bold", color=ink, fontsize=23)
     subtitle = (
         f"{count} paired synthetic laps   /   {len(frames)} scans per lap   /   "
-        f"{len(FILTERS)} online filters   /   standalone offline bundle adjustment on the same scans"
+        f"{len(FILTERS)} online filters"
     )
+    if BA in CASES:
+        subtitle += "   /   offline GTSAM bundle adjustment on the same scans"
     fig.text(
         0.055,
         0.921,
@@ -242,7 +245,8 @@ def comparison_table(rows, field, *, counts=False):
             cells.append(
                 f"**{cell}**" if value == best and min(values) != max(values) else cell
             )
-        cells.append(str(results[BA]) if counts else f"{results[BA]:.3f}")
+        if BA in CASES:
+            cells.append(str(results[BA]) if counts else f"{results[BA]:.3f}")
         lines.append(f"| {frame} | {time:.1f} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -254,12 +258,17 @@ def write_report(output, summary, demo, first_seed, trials):
         "receiver height. The tables summarize "
         f"{trials} paired synthetic laps with simulation seeds {first_seed}–{first_seed + trials - 1} "
         "and particle seeds 1,000 higher. The [default demo](#default-demo) is shown separately.",
-        "**Bundle adjustment (BA)** solves each lap offline. It uses the same unlabelled "
-        "scans and prior as the online filters, makes its own path associations and estimates "
-        "the full receiver trajectory and map jointly. The BA map at each frame includes only "
-        "landmarks with at least three observations by then. Later scans can refine earlier "
-        "coordinates and uncertainties. The online columns show the estimates returned at "
-        "each scan.",
+    ]
+    if BA in CASES:
+        text.append(
+            "**Bundle adjustment (BA)** solves each lap offline with GTSAM. It uses the same unlabelled "
+            "scans and prior as the online filters. Both iSAM2 and BA use global nearest neighbour (GNN) for each scan. BA estimates "
+            "the full receiver trajectory and map jointly. The BA map at each frame includes only "
+            "landmarks with at least three observations by then. Later scans can refine earlier "
+            "coordinates and uncertainties. The online columns show the estimates returned at "
+            "each scan."
+        )
+    text += [
         "[Frame statistics (CSV)](frame-results.csv) · [All trial estimates (CSV)](trial-frames.csv) · "
         "[Default demo estimates (CSV)](demo-frames.csv)",
         "![Receiver and map performance by source frame](frame-results.png)",
@@ -311,7 +320,7 @@ def compare(output, *, trials, first_seed, jobs):
     if find_spec("matplotlib") is None:
         raise ValueError('Install plotting support with pip install -e ".[plot]"')
     if "isam2" not in FILTERS:
-        print('Running without GTSAM. Include iSAM2 with pip install -e ".[isam2]"')
+        print('Running without GTSAM. Include iSAM2 and BA with pip install -e ".[isam2]"')
     output.mkdir(exist_ok=True, parents=True)
     seeds = [(s, s + 1000) for s in range(first_seed, first_seed + trials)]
     rows = []

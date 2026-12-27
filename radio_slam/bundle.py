@@ -1,21 +1,17 @@
-"""Standalone offline radio bundle adjustment on unlabelled scan sequences.
+"""Standalone GTSAM batch adjustment for unlabelled radio scans.
 
-The optimization variables are standardized prior and motion perturbations,
-followed by static landmark coordinates relative to the station. This keeps
-zero-noise motion and fixed coordinates exact, including at the first scan.
+Only path selection and initialization are specific to the offline run.
+GTSAM solves the motion and radio factors and computes posterior marginals.
 """
 
 from dataclasses import dataclass
 
 import numpy as np
-from bayesian_filter.association import gaussian_logpdf
 from bayesian_filter.distributions import Gaussian
 from bayesian_filter.filters import symmetric
-from bayesian_filter.measurement import spherical
-from scipy.linalg import cho_factor, cho_solve
 
 from .model import Config, Estimate, Landmark, Mode, PathMatch
-from .shared.geometry import inverse, linearize, move, residual, wrap
+from .shared.geometry import residual, wrap
 from .shared.likelihoods import KINDS
 
 
@@ -36,26 +32,19 @@ class _Track:
     point: np.ndarray
 
 
-def _radio(kind, points, poses, station):
-    """Radio prediction with Jacobians for both ends of each observation."""
-    z, hl, valid = linearize(kind, points, poses, station)
-    dim = len(station)
-    ray = (station if kind == "BS" else points) - poses[:, :dim]
-    _, dr, _ = spherical(ray)
-    hs = np.zeros((len(z), z.shape[1], dim + 2))
-    hs[:, 0, :dim] = -dr[:, 0]
-    hs[:, 0, -1] = 1
-    hs[:, dim:, :dim] = -dr[:, 1:]
-    hs[:, dim, -2] = -1
-    if kind == "BS":
-        hs[:, 1:dim, :dim] = spherical(-ray)[1][:, 1:]
-    elif kind == "VA":
-        normal = points - station
-        den = np.maximum(np.sum(normal**2, axis=1), 1e-16)
-        mirror = np.eye(dim) - 2 * normal[:, :, None] * normal[:, None, :] / den[:, None, None]
-        departure = -(mirror @ ray[..., None])[..., 0]
-        hs[:, 1:dim, :dim] = spherical(departure)[1][:, 1:] @ mirror
-    return z, hs, hl, valid
+@dataclass(frozen=True)
+class _Mode:
+    kind: str
+    point: np.ndarray
+    covariance: np.ndarray
+    weight: float
+
+
+@dataclass
+class _Candidate:
+    first: int
+    rows: list[int]
+    modes: list[_Mode]
 
 
 class _Lap:
@@ -75,26 +64,10 @@ class _Lap:
             raise ValueError("BA needs increasing scan times and frame IDs from the prior")
         if any(s.planar != cfg.planar for s in scans):
             raise ValueError("Scan and prior dimensions disagree")
-        # A local control displacement, rotated by each previous yaw below.
-        self.moves = np.stack(
-            [
-                move(
-                    np.zeros(self.dim + 2),
-                    d,
-                    s.speed,
-                    s.turn_rate,
-                    s.climb_rate,
-                    s.lateral_speed,
-                )
-                for s, d in zip(scans, dt, strict=True)
-            ]
-        )
-        self.std = np.vstack((cfg.initial_std, np.sqrt(dt[:, None]) * cfg.process_std))
-        self.free = np.nonzero(self.std)
-        self.width = len(self.free[0])
-        self.base_jac = np.zeros((*self.std.shape, self.width))
-        self.base_jac[(*self.free, np.arange(self.width))] = self.std[self.free]
-        self.base_jac = self.base_jac.cumsum(axis=0)
+        self.controls = [
+            (d, s.speed, s.turn_rate, s.climb_rate, s.lateral_speed)
+            for s, d in zip(scans, dt, strict=True)
+        ]
         self.z = np.concatenate([s.measurements for s in scans])
         self.ids = np.repeat(np.arange(self.n), [len(s.measurements) for s in scans])
         default = np.diag(np.square(cfg.measurement_std))
@@ -107,230 +80,225 @@ class _Lap:
                 for s in scans
             ]
         )
-        self.white = np.linalg.inv(np.linalg.cholesky(self.noise))
 
-    def trajectory(self, x):
-        """Integrate controls and return d pose / d standardized perturbation."""
-        delta = np.zeros_like(self.std)
-        delta[self.free] = self.std[self.free] * x[: self.width]
-        delta[0] += self.cfg.initial_mean
-        delta[1:, -2:] += self.moves[:, -2:]
-        if self.dim == 3:
-            delta[1:, 2] += self.moves[:, 2]
-        yaw = delta[:, -2].cumsum()[:-1]
-        a, b = self.moves[:, 0], self.moves[:, 1]
-        dx = a * np.cos(yaw) - b * np.sin(yaw)
-        dy = a * np.sin(yaw) + b * np.cos(yaw)
-        delta[1:, 0] += dx
-        delta[1:, 1] += dy
-        states = delta.cumsum(axis=0)[1:]
-        states[:, -2] = wrap(states[:, -2])
-        jac = self.base_jac[1:].copy()
-        yaw_jac = self.base_jac[:-1, -2]
-        jac[:, 0] -= (dy[:, None] * yaw_jac).cumsum(axis=0)
-        jac[:, 1] += (dx[:, None] * yaw_jac).cumsum(axis=0)
-        return states, jac
+    def associate(self):
+        """One GNN assignment per scan, independent of any online SLAM output.
 
-    def direct(self):
-        """Pick at most one direct path per scan using a motion-based Gaussian gate.
-
-        The preliminary direct-only updates seed association. No initializer
-        covariance or estimate becomes an extra factor in the batch objective.
+        The motion prediction and matched direct paths seed receiver positions.
+        Local landmark Gaussians support association only. They are never used
+        as extra priors in the GTSAM graph.
         """
-        state = np.array(self.cfg.initial_mean)
-        P = np.diag(np.square(self.cfg.initial_std))
-        direct = []
+        from bayesian_filter.filters import linearized_update
+
+        from .shared import gnn
+        from .shared.gtsam_factors import motion_model, radio_model
+
+        cfg = self.cfg
+        priors = gnn.landmark_priors(cfg)
+        state = np.array(cfg.initial_mean)
+        P = np.diag(np.square(cfg.initial_std))
+        tracks = {}
+        direct, guesses = [], []
         start = 0
-        pd = self.cfg.los_probability
-        if not pd:
-            return np.array([], int)
-        for k, scan in enumerate(self.scans):
-            a, b = self.moves[k, :2]
-            c, s = np.cos(state[-2]), np.sin(state[-2])
-            shift = self.moves[k].copy()
-            shift[:2] = (a * c - b * s, a * s + b * c)
-            state += shift
-            state[-2] = wrap(state[-2])
-            F = np.eye(len(state))
-            F[:2, -2] = [-shift[1], shift[0]]
-            P = F @ P @ F.T + np.diag(self.std[k + 1] ** 2)
+        for index, (controls, scan) in enumerate(
+            zip(self.controls, self.scans, strict=True), 1
+        ):
+            state, F = motion_model(state, controls)
+            P = F @ P @ F.T + np.diag(controls[0] * np.square(cfg.process_std))
             stop = start + len(scan.measurements)
-            if stop > start:
-                z, h, _, valid = _radio("BS", None, state[None], self.bs)
-                if valid[0]:
-                    innovation = residual(scan.measurements, z[0])
-                    S = h[0] @ P @ h[0].T + self.noise[start:stop]
-                    logp = gaussian_logpdf(innovation, S, gate=self.cfg.gate)
-                    j = int(logp.argmax())
-                    if logp[j] + np.log(pd / (1 - pd) / self.cfg.clutter_density) > 0:
+            noise = self.noise[start:stop]
+            # Each mode of one provisional source shares its assignment key.
+            # The batch initializer approximates pose and landmark errors as
+            # independent. iSAM2 instead projects the current joint marginal.
+            if len(noise):
+                unused, fits = gnn.births(cfg, priors, index, scan, noise, state)
+                args = cfg, scan, noise, unused
+                edges = list(gnn.gated_matches(*args, 0, "BS", state, None, P))
+                joint = np.zeros((len(state) + self.dim,) * 2)
+                joint[: len(state), : len(state)] = P
+                for key, track in tracks.items():
+                    for mode in track.modes:
+                        joint[-self.dim :, -self.dim :] = mode.covariance
+                        edges.extend(
+                            gnn.gated_matches(
+                                *args, key, mode.kind, state, mode.point, joint, mode.weight
+                            )
+                        )
+                matches = gnn.associate(edges, dense=scan.planar)
+                for j, edge in matches.items():
+                    if edge.source == 0:
                         direct.append(start + j)
-                        gain = np.linalg.solve(S[j], h[0] @ P).T
-                        state += gain @ innovation[j]
-                        P = symmetric(P - gain @ S[j] @ gain.T)
+                        z, h, _ = radio_model("BS", None, state, self.bs)
+                        delta = residual(scan.measurements[j], z)
+                        _, gain, P = linearized_update(P, h, noise[j], delta)
+                        state += gain @ delta
+                        state[-2] = wrap(state[-2])
+                        # Refit provisional sources at the corrected receiver.
+                        if len(matches) != len(noise):
+                            unused, fits = gnn.births(cfg, priors, index, scan, noise, state)
+                        break
+                for j, edge in matches.items():
+                    if edge.source == 0:
+                        continue
+                    track = tracks[edge.source]
+                    mode = next(m for m in track.modes if m.kind == edge.kind)
+                    track.rows.append(start + j)
+                    model = radio_model(mode.kind, mode.point, state, self.bs)
+                    point, cov = mode.point, mode.covariance
+                    if model is not None:
+                        z, h, g = model
+                        delta = residual(scan.measurements[j], z)
+                        _, gain, cov = linearized_update(cov, g, noise[j] + h @ P @ h.T, delta)
+                        point = point + gain @ delta
+                    track.modes = [_Mode(mode.kind, point, cov, 1.0)]
+                for j in range(len(noise)):
+                    if j in matches:
+                        continue
+                    modes = []
+                    for m in gnn.hypotheses(cfg, state, unused, fits, noise, j):
+                        cov = m.covariance + m.derivative @ P @ m.derivative.T
+                        modes.append(_Mode(m.kind, m.point, cov, m.weight))
+                    if modes:
+                        tracks[start + j + 1] = _Candidate(index, [start + j], modes)
+            # As for iSAM2, a second hit within the next three scans
+            # confirms a type. A third hit is normally needed for reporting.
+            tracks = {
+                key: t for key, t in tracks.items() if len(t.rows) > 1 or index - t.first < 3
+            }
+            guesses.append(state.copy())
             start = stop
-        return np.array(direct, int)
-
-    def discover(self, poses, pose_cov, direct, min_hits):
-        """Find static VA/SP candidates supported by multiple distinct scans.
-
-        Score all feasible inverse rays against the lap. Each seed competes
-        across types for at most one unused path per frame. A selected group
-        consumes its observations, preventing double use in the final solve.
-        """
-        if not self.cfg.detection_probability:
-            return []
-        unclaimed = np.ones(len(self.ids), bool)
-        unclaimed[direct] = False
-        rows = np.flatnonzero(unclaimed)
-        ids = self.ids[rows]
-        if len(np.unique(ids)) < min_hits:
-            return []
-        z = self.z[rows]
-        states = poses[ids]
-        _, starts = np.unique(ids, return_index=True)
-        candidates = []
-        scores = []
-        for kind in KINDS:
-            points, valid = inverse(kind, z, states, self.bs)
-            _, H, _, physical = _radio(kind, points, states, self.bs)
-            valid &= physical
-            # A noisy inverse ray can land outside the visibility radius even
-            # when a different, in-range seed predicts this observation well.
-            seed_ok = valid.copy()
-            if kind == "SP" and self.cfg.scatterer_range is not None:
-                seed_ok &= (
-                    np.linalg.norm(points - states[:, : self.dim], axis=1)
-                    <= self.cfg.scatterer_range
-                )
-            seeds = points[seed_ok]
-            if not len(seeds):
-                continue
-            S = self.noise[rows] + H @ pose_cov[ids] @ H.swapaxes(-1, -2)
-            W = np.linalg.inv(np.linalg.cholesky(S))
-            predicted, _, ok = linearize(
-                kind, seeds[:, None], states, self.bs, derivatives=False
-            )
-            if kind == "SP" and self.cfg.scatterer_range is not None:
-                ok &= (
-                    np.linalg.norm(seeds[:, None] - states[:, : self.dim], axis=-1)
-                    <= self.cfg.scatterer_range
-                )
-            diff = (W @ residual(z, predicted)[..., None])[..., 0]
-            d2 = np.sum(diff * diff, axis=-1)
-            scores.append(np.where(ok & valid[None], np.maximum(0, self.cfg.gate - d2), 0))
-            candidates.extend((kind, p) for p in seeds)
-        if not scores:
-            return []
-        gain = np.vstack(scores)
-        tracks = []
-        while True:
-            by_frame = np.maximum.reduceat(gain, starts, axis=1)
-            support = (by_frame > 0).sum(axis=1)
-            total = np.where(support >= min_hits, by_frame.sum(axis=1), 0)
-            i = int(total.argmax())
-            if not total[i]:
-                break
-            kind, point = candidates[i]
-            ends = np.r_[starts[1:], len(rows)]
-            hits = np.array(
-                [
-                    lo + np.argmax(gain[i, lo:hi])
-                    for lo, hi in zip(starts, ends, strict=True)
-                    if gain[i, lo:hi].max() > 0
-                ]
-            )
-            tracks.append(_Track(kind, rows[hits], point))
-            gain[:, hits] = 0
-            gain[i] = 0
-        return tracks
+        confirmed = [
+            _Track(t.modes[0].kind, np.array(t.rows), t.modes[0].point)
+            for t in tracks.values()
+            if len(t.rows) >= 2
+        ]
+        return direct, confirmed, guesses
 
 
-class _Problem:
-    """Whitened radio residuals with unit Gaussian priors in scaled coordinates."""
+class _BatchGraph:
+    """One GTSAM graph per lap. The GNN pass supplies starting values."""
 
-    def __init__(self, lap, direct, tracks):
+    def __init__(self, lap, direct, guesses):
+        import gtsam
+
+        from .shared.gtsam_factors import add_initial_prior, add_motion
+
         self.lap = lap
-        self.scales = np.array([lap.cfg.prior_std[KINDS.index(t.kind)] for t in tracks])
-        self.groups = []
-        if len(direct):
-            self.groups.append(("BS", direct, None))
-        for kind in KINDS:
-            pairs = [(row, i) for i, t in enumerate(tracks) if t.kind == kind for row in t.rows]
-            if pairs:
-                rows, indices = np.array(pairs).T
-                self.groups.append((kind, rows, indices))
+        self.graph = gtsam.NonlinearFactorGraph()
+        self.values = gtsam.Values()
+        self.constant = 0.0
+        self.receivers = []
+        self.keys = []
+        pose = add_initial_prior(self.graph, self.values, lap.cfg)
+        for i, controls in enumerate(lap.controls, start=1):
+            if controls[0]:
+                pose = add_motion(
+                    self.graph,
+                    self.values,
+                    pose,
+                    i,
+                    controls,
+                    lap.cfg.process_std,
+                    self.values.atVector,
+                )
+            # Free components are initialized from the GNN pass. Fixed
+            # components are still functions of their exact predecessors.
+            key = gtsam.symbol("x", i)
+            if self.values.exists(key):
+                self.values.update(key, guesses[i - 1][np.asarray(lap.cfg.process_std) > 0])
+            self.receivers.append(pose)
+        for row in direct:
+            self._observe("BS", None, row)
 
-    def unpack(self, x):
+    def _observe(self, kind, key, row):
+        from .shared.gtsam_factors import radio_factor
+
         lap = self.lap
-        poses, jac = lap.trajectory(x)
-        points = lap.bs + x[lap.width :].reshape(-1, lap.dim) * self.scales[:, None]
-        return poses, jac, points
+        pose = self.receivers[lap.ids[row]]
+        factor = radio_factor(
+            pose, kind, key, lap.z[row], lap.noise[row], lap.bs, reject_invalid=True
+        )
+        if key is None and not pose.blocks:
+            # At a surveyed, fully fixed first pose a direct path has no keys.
+            # Its cost is constant. Keep it out of the marginal factorization.
+            self.constant += factor.error(self.values)
+        else:
+            self.graph.add(factor)
 
-    def linearize(self, x):
-        lap = self.lap
-        poses, jac, points = self.unpack(x)
-        increments = [x]
-        matrices = [np.eye(len(x))]
-        for kind, rows, idx in self.groups:
-            frames = lap.ids[rows]
-            z, hs, hl, valid = _radio(
-                kind, None if idx is None else points[idx], poses[frames], lap.bs
-            )
-            if not valid.all():
-                return None
-            W = lap.white[rows]
-            err = (W @ residual(z, lap.z[rows])[..., None])[..., 0]
-            J = np.zeros((*err.shape, len(x)))
-            J[:, :, : lap.width] = (W @ hs) @ jac[frames]
-            if idx is not None:
-                cols = lap.width + idx[:, None] * lap.dim + np.arange(lap.dim)
-                J[
-                    np.arange(len(idx))[:, None, None],
-                    np.arange(z.shape[1])[None, :, None],
-                    cols[:, None, :],
-                ] = (W @ hl) * self.scales[idx, None, None]
-            increments.append(err.ravel())
-            matrices.append(J.reshape(err.size, len(x)))
-        return np.concatenate(increments), np.vstack(matrices)
+    def add_landmarks(self, tracks):
+        import gtsam
 
-    def solve(self, x):
-        """Damped Gauss–Newton. Reject invalid steps without dropping factors."""
-        terms = self.linearize(x)
-        if terms is None:
-            raise ValueError("Invalid initial radio geometry")
-        r, J = terms
-        cost = initial = float(r @ r / 2)
-        if not len(x):
-            return x, np.empty((0, 0)), BundleStats(initial, cost, 0)
-        damping = 1e-4
-        iterations = 0
-        converged = False
-        for _ in range(50):
-            gradient = J.T @ r
-            if np.linalg.norm(gradient, np.inf) < 1e-7:
-                converged = True
-                break
-            normal = J.T @ J
-            diag = np.diag(normal)
-            for _ in range(15):
-                step = cho_solve(cho_factor(normal + np.diag(damping * diag)), gradient)
-                trial = self.linearize(x - step)
-                if trial is not None and (new_cost := float(trial[0] @ trial[0] / 2)) <= cost:
-                    break
-                damping *= 10
-            else:
-                break
-            x = x - step
-            r, J = trial
-            iterations += 1
-            damping = max(1e-12, damping / 3)
-            improvement = cost - new_cost
-            cost = new_cost
-            if improvement <= 1e-8 * max(1.0, cost):
-                converged = True
-                break
-        cov = cho_solve(cho_factor(J.T @ J), np.eye(len(x)))
-        return x, symmetric(cov), BundleStats(initial, cost, iterations, converged)
+        station = self.lap.bs
+        offsets = np.array(
+            [
+                pose.evaluate(self.values.atVector)[0][: self.lap.dim] - station
+                for pose in self.receivers
+            ]
+        )
+        for i, track in enumerate(tracks, 1):
+            key = gtsam.symbol("l", i)
+            self.keys.append(key)
+            point = track.point
+            if track.kind == "VA":
+                # A later provisional update can move the wall past an earlier
+                # receiver. Start with the wall just beyond all matched poses
+                # along its normal. This changes neither assignments nor priors.
+                normal = point - station
+                distance = np.linalg.norm(normal)
+                normal = normal / distance
+                limit = 2 * np.max(offsets[self.lap.ids[track.rows]] @ normal)
+                if distance <= limit:
+                    point = station + (limit + 1e-5) * normal
+            self.values.insert(key, point)
+            sigma = self.lap.cfg.prior_std[KINDS.index(track.kind)]
+            prior = gtsam.noiseModel.Isotropic.Sigma(self.lap.dim, sigma)
+            self.graph.add(gtsam.PriorFactorVector(key, self.lap.bs, prior))
+            for row in track.rows:
+                self._observe(track.kind, key, row)
+
+    def optimize(self):
+        import gtsam
+
+        if not self.values.size():
+            self.marginals = None
+            return BundleStats(self.constant, self.constant, 0)
+        params = gtsam.LevenbergMarquardtParams.CeresDefaults()
+        params.setRelativeErrorTol(1e-8)
+        params.setAbsoluteErrorTol(1e-9)
+        params.setMaxIterations(50)
+        optimizer = gtsam.LevenbergMarquardtOptimizer(self.graph, self.values, params)
+        initial = optimizer.error()
+        self.values = optimizer.optimize()
+        final = optimizer.error()
+        self.marginals = gtsam.Marginals(self.graph, self.values)
+        converged = (
+            optimizer.iterations() < params.getMaxIterations()
+            and optimizer.lambda_() < params.getlambdaUpperBound()
+            and np.isfinite(final)
+            and final <= initial + 1e-9
+        )
+        return BundleStats(
+            initial + self.constant,
+            final + self.constant,
+            optimizer.iterations(),
+            bool(converged),
+        )
+
+    def trajectory(self):
+        from .shared.gtsam_factors import projected_covariance
+
+        poses, covariances = [], []
+        for receiver in self.receivers:
+            state, jac = receiver.evaluate(self.values.atVector)
+            poses.append(state)
+            covariances.append(projected_covariance(self.marginals, jac, pose_size=len(state)))
+        return np.stack(poses), np.stack(covariances)
+
+    def landmark(self, index):
+        key = self.keys[index]
+        return Gaussian(
+            self.values.atVector(key), symmetric(self.marginals.marginalCovariance(key))
+        )
 
 
 class BundleAdjustment:
@@ -339,6 +307,12 @@ class BundleAdjustment:
     def __init__(self, config: Config, *, min_hits=3):
         if not isinstance(min_hits, int) or min_hits < 2:
             raise ValueError("min_hits must be an integer of at least two")
+        try:
+            import gtsam  # noqa: F401
+        except ImportError as error:
+            raise ImportError(
+                'BA requires GTSAM 4.3. Install with pip install -e ".[isam2]"'
+            ) from error
         self.config = config
         self.min_hits = min_hits
         self.stats = None
@@ -350,27 +324,11 @@ class BundleAdjustment:
             self.stats = BundleStats(0.0, 0.0, 0)
             return []
         lap = _Lap(self.config, scans)
-        direct = lap.direct()
-        x = np.zeros(lap.width)
-        if len(direct) and lap.width:
-            x, cov, _ = _Problem(lap, direct, []).solve(x)
-        else:
-            cov = np.eye(lap.width)
-        states, J = lap.trajectory(x)
-        tracks = lap.discover(states, J @ cov @ J.swapaxes(-1, -2), direct, self.min_hits)
-        problem = _Problem(lap, direct, tracks)
-        init = np.concatenate(
-            [
-                x,
-                *[
-                    (t.point - lap.bs) / scale
-                    for t, scale in zip(tracks, problem.scales, strict=True)
-                ],
-            ]
-        )
-        init, cov, self.stats = problem.solve(init)
-        poses, J, points = problem.unpack(init)
-        pose_cov = J @ cov[: lap.width, : lap.width] @ J.swapaxes(-1, -2)
+        direct, tracks, guesses = lap.associate()
+        batch = _BatchGraph(lap, direct, guesses)
+        batch.add_landmarks(tracks)
+        self.stats = batch.optimize()
+        poses, pose_cov = batch.trajectory()
         associations = [PathMatch("clutter") for _ in lap.ids]
         for j in direct:
             associations[j] = PathMatch("BS")
@@ -382,8 +340,9 @@ class BundleAdjustment:
             )
             for count, row in enumerate(t.rows, 1):
                 associations[row] = PathMatch(t.kind, label, count)
-            cols = slice(lap.width + i * lap.dim, lap.width + (i + 1) * lap.dim)
-            g = Gaussian(points[i], cov[cols, cols] * problem.scales[i] ** 2)
+            if len(t.rows) < self.min_hits:
+                continue
+            g = batch.landmark(i)
             landmarks.append(
                 (
                     lap.ids[t.rows[self.min_hits - 1]],

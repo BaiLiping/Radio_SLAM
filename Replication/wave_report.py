@@ -417,9 +417,10 @@ def frame_comparison(new, directory=DATA):
         "and standalone bundle adjustment (BA) use all 1,000 laps. The three particle "
         "methods use the first ten. Parentheses give the hypothesis limit per particle.",
         "",
-        "Online methods use observations through the indicated frame. **BA uses all 40 scans** "
-        "to associate paths and jointly fit the trajectory and map. Its map reports each "
-        "landmark starting at its third matched scan.",
+        "Online methods use observations through the indicated frame. Both iSAM2 and BA use "
+        "global nearest neighbour (GNN) data association per scan. **BA uses all 40 scans** "
+        "to jointly fit the trajectory and map with GTSAM. It reports each landmark starting "
+        "at its third matched scan.",
         "",
         "[Frame statistics (CSV)](frame-results.csv) · [Mean absolute errors](curves.csv) · "
         "[Trajectory scores](trials.csv) · [Experiment settings](../../WAVEFORM.md)",
@@ -475,7 +476,7 @@ def graph_comparison(new):
         5,
         "Additional comparison",
         "Online iSAM2 and standalone bundle adjustment",
-        "The two methods start from the same receiver prior and unlabelled scans. Each computes its own associations on all 1,000 laps.",
+        "Both GTSAM methods use global nearest neighbour (GNN) data association on the same 1,000 unlabelled 40-scan laps.",
     )
     plots = [
         axes(f, [0.09, 0.515, 0.385, 0.193], "Position RMSE by frame (m)"),
@@ -556,7 +557,7 @@ def graph_comparison(new):
         f,
         0.06,
         0.097,
-        "BA builds its own map from repeated observations and holds those assignments fixed during optimization. It uses no iSAM2 output.",
+        f"BA runs GNN independently and uses GTSAM Levenberg–Marquardt. All {int(sum(stats[:, 2] == 50))} laps at the 50-iteration limit are included.",
         10.1,
         GRAY,
     )

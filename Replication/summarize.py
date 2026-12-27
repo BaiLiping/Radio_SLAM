@@ -84,6 +84,12 @@ def read_results(workloads=WORKLOADS, directory=OUTPUT):
                 if graph:
                     assert setup == "waveform" and not f["particle_prior"].item()
                     assert f["method"].item() == family
+                    assert f["association"].item() == "GNN"
+                    assert f["backend"].item() == (
+                        "GTSAM iSAM2"
+                        if family == "isam2"
+                        else "GTSAM LevenbergMarquardtOptimizer"
+                    )
                     x = f["estimates"]
                     assert x.shape == (count, STEPS, len(GRAPH_COLUMNS))
                     assert (

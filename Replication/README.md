@@ -19,7 +19,7 @@ The baseline is [Radio_SLAM baseline](https://github.com/BaiLiping/Radio_SLAM/tr
 | Particle motion, weights, resampling, extraction | [RadioSLAM.step](../radio_slam/slam.py) with `filter_name="pmbm"` or `"gnn-pmb"` |
 | PMBM association and pruning | [ConditionalMapFilter](../radio_slam/pmbm_slam/filter.py) creates the pinned [RFS_Filters](https://github.com/BaiLiping/RFS_Filters/tree/9303abec83c9804ef4b4485e211b8fe7a0bc33fe) engine. [pmbm_update](../radio_slam/pmbm_slam/association.py) calls `PMBM.children` and `PMBM.prune` for particle and EK methods. |
 | PMB reduction for γ = 1 or 10 | [Marked TOMB](../radio_slam/pmbm_slam/association.py) calls `PMB.tomb` with the selected global posterior masses and type-conditioned Gaussians. |
-| Prediction, path models, uncertainty | [Radio geometry](../radio_slam/shared/geometry.py), [motion and radio Jacobians](../radio_slam/isam2/factors.py) and [Bayesian_Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/b188b556e0c2e86577bb0eda488ed13c9ad6b325) likelihood, Gaussian conditioning and moment matching |
+| Prediction, path models, uncertainty | [Radio geometry](../radio_slam/shared/geometry.py), [motion and radio Jacobians](../radio_slam/shared/gtsam_factors.py) and [Bayesian_Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/b188b556e0c2e86577bb0eda488ed13c9ad6b325) likelihood, Gaussian conditioning and moment matching |
 | Map scoring and position errors | [Radio_SLAM score](../radio_slam/experiments/simulation.py) using Bayesian Filter's 3D GOSPA with p = 2, c = 20 m and α = 2 |
 | Spatial reduction | [RFS_Filters prune_and_merge](https://github.com/BaiLiping/RFS_Filters/blob/9303abec83c9804ef4b4485e211b8fe7a0bc33fe/rfs_filters/util/mixture.py) via [readout.py](readout.py) |
 

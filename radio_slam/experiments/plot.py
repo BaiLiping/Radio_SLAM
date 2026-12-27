@@ -101,9 +101,9 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
     if config.filter_name == "bp-pf":
         method = f"BP-PF   /   {config.particles} UE particles   /   {config.bp_landmark_particles} per landmark type"
     if config.filter_name == "isam2":
-        method = "GTSAM iSAM2   /   Discrete MAP association"
+        method = "GTSAM iSAM2   /   GNN association"
     if config.filter_name == "ba":
-        method = "Offline bundle adjustment"
+        method = "Offline bundle adjustment   /   GTSAM   /   GNN association"
     fig.text(0.067, 0.928, "Radio SLAM", fontsize=22, weight="bold", color=INK)
     fig.text(
         0.069,

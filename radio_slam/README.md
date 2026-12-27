@@ -9,7 +9,7 @@ and `replay`, `--filter` selects the method through [`Config.filter_name`](model
 | [BP SLAM](bp_slam/) | `bp-ekf`, `bp-pf` | [`BPMap.update`](bp_slam/filter.py) | One shared map and one belief propagation graph per scan. |
 | [PMBM SLAM and variants](pmbm_slam/) | `pmbm`, `gnn-pmb`, `pmb` | [`ConditionalMapFilter.update`](pmbm_slam/filter.py) | A separate map for each receiver particle. |
 | [GTSAM iSAM2](isam2/) | `isam2` (default) | [`ISAM2SLAM.step`](isam2/smoother.py) | A joint graph of the receiver trajectory and 2D or 3D landmarks. |
-| [Offline bundle adjustment](../docs/method.md#offline-bundle-adjustment) | `ba` | [`BundleAdjustment.solve`](bundle.py) | A full trajectory and a static map fitted jointly from unlabelled scans. |
+| [GTSAM bundle adjustment](../docs/method.md#offline-bundle-adjustment) | `ba` (offline) | [`BundleAdjustment.solve`](bundle.py) | A standalone batch graph for the complete trajectory and static map. |
 
 ## Follow the update
 
@@ -22,18 +22,33 @@ and `replay`, `--filter` selects the method through [`Config.filter_name`](model
   hypotheses. GNN-PMB keeps only the best hypothesis. The separate `pmb_update`
   runs belief propagation **within each particle's map**, which distinguishes
   PMB from the shared map in BP SLAM.
-- **iSAM2** selects a single one-to-one assignment for the scan using gated
-  global nearest neighbour matching in [`association.py`](isam2/association.py).
-  [`factors.py`](isam2/factors.py) defines the motion and radio constraints
-  that the smoother uses to update the trajectory and landmarks.
-- **Bundle adjustment** runs independently of iSAM2 and GTSAM. In
-  [`bundle.py`](bundle.py), `_Lap.direct` selects direct paths and
-  `_Lap.discover` groups repeated returns. `_Problem.solve` uses damped
-  Gauss–Newton to fit poses and landmarks with those associations fixed.
-  Call `BundleAdjustment(config).solve(scans)` with `filter_name="ba"`
-  or use `--filter ba` on the command line. The default map shows a
-  landmark from its third assigned observation onward. Each estimate can
-  use later scans. See the [API example and limitations](../docs/method.md#offline-bundle-adjustment).
+- **iSAM2** uses the [incremental smoother](isam2/smoother.py) to predict
+  the receiver and its joint uncertainty with each landmark. It updates
+  its graph after each scan and returns an online estimate.
+- **Bundle adjustment (BA)** starts from the receiver prior and unlabelled
+  scans. In [`bundle.py`](bundle.py), `_Lap.associate` predicts the receiver
+  from controls and uses matched direct paths to correct the starting poses.
+  `_BatchGraph.optimize` runs GTSAM Levenberg–Marquardt over the complete
+  trajectory and map. BA runs independently of iSAM2. Call
+  `BundleAdjustment(config).solve(scans)` with `filter_name="ba"` or use
+  `--filter ba` on the command line.
+
+## Shared association and graph factors
+
+Both graph methods require GTSAM 4.3. Each makes its own gated
+global nearest neighbour (GNN) assignment per scan using
+[`shared/gnn.py`](shared/gnn.py). A path can match at most one source and
+each source can claim at most one path. A provisional landmark keeps its
+first frame ID and zero-based input row as its label. A repeat within the
+next three scans fixes its type. Both methods report it from the third
+observation by default.
+
+[`shared/gtsam_factors.py`](shared/gtsam_factors.py) provides the prior,
+motion and radio factors and projects joint covariances into receiver
+coordinates. The two solvers can choose different associations because
+their predictions differ. The [method guide](../docs/method.md#matching-an-unordered-scan)
+describes the assignment scores, [offline API](../docs/method.md#offline-bundle-adjustment)
+and limitations of fixed matches.
 
 ## Shared code and experiments
 
@@ -50,6 +65,7 @@ resampling and metrics. The radio-specific models stay in this package.
   simulator, filter comparisons and plotting code.
 - [Indoor data](experiments/indoor.py) reads the 60 GHz paths and computes
   survey increments. [Indoor comparison](experiments/indoor_comparison.py)
-  runs the six estimators and scores the saved online estimates by frame.
+  scores all seven methods by frame. Six return online estimates and BA
+  uses the complete survey.
 
 [Run a demo](../README.md#run-isam2) · [Read the equations](../docs/method.md)

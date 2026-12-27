@@ -3,8 +3,8 @@
 import numpy as np
 from bayesian_filter.association import gaussian_logpdf
 
-from radio_slam.isam2.factors import radio_model
 from radio_slam.shared.geometry import inverse, linearize, residual
+from radio_slam.shared.gtsam_factors import radio_model
 
 
 def path(s, l, kind, bs):  # noqa: E741

@@ -7,6 +7,7 @@ The score is computed after estimation. The prior control is specific to iSAM2.
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
+from importlib.metadata import version
 from time import perf_counter
 
 import numpy as np
@@ -100,6 +101,9 @@ def run(method, jobs, control=False):
         inputs=inputs,
         seeds=BASE + np.arange(1, count + 1),
         method=method,
+        association="GNN",
+        backend="GTSAM iSAM2" if method == "isam2" else "GTSAM LevenbergMarquardtOptimizer",
+        gtsam_version=version("gtsam"),
         estimates=np.stack(values),
         elapsed_ms=elapsed,
         columns=GRAPH_COLUMNS,
