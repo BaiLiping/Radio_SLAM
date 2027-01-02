@@ -8,7 +8,7 @@ Online methods use observations through the indicated frame. Both iSAM2 and BA u
 
 ![Online iSAM2 and standalone BA on the same OFDM scans](graph_comparison.png)
 
-The receiver metrics are root mean squares over trials at each frame. The [main table](../../../README.md#ofdm-experiment-with-the-ge-et-al-2022-scenario) averages the 40-frame RMSE of each trajectory. Map scores are mean GOSPA against four virtual anchors and four scatterers.
+The receiver metrics are root mean squares over trials at each frame. The [main table](../../../README.md#ofdm-experiment) averages the 40-frame RMSE of each trajectory. Map scores are mean GOSPA against four virtual anchors and four scatterers.
 
 ## Position RMSE (m)
 

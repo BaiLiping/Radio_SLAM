@@ -543,3 +543,51 @@ def test_combined_replaces_only_the_closest_wrapped_match(indoor):
         expected[1] = matlab.scans[i].measurements[0]
         np.testing.assert_allclose(scan.measurements, expected)
         assert scan_record(scan) == scan_record(replace(ieee.scans[i], measurements=expected))
+
+
+def test_indoor_plot_preserves_seed_alignment_and_scores_each_signal_run(tmp_path, monkeypatch):
+    import runpy
+    from pathlib import Path
+
+    pytest.importorskip("matplotlib")
+    from matplotlib.figure import Figure
+
+    root = Path(__file__).parents[1]
+    plotter = runpy.run_path(str(root / "scripts" / "plot_indoor.py"))
+    for source in ("canonical", "expanded"):
+        folder = tmp_path / source
+        folder.mkdir()
+        write_json(folder / "config.json", {"filter_seed": 123})
+        write_csv(
+            folder / "frame-results.csv",
+            [
+                dict(method=name, frame_id=i, position=i + 1, paths=4, position_error_m=0.1)
+                for name in INDOOR_METHODS
+                for i in [3, 0]
+            ],
+        )
+    rows = [
+        dict(mode=mode, seed=seed, frame_id=i, position=i + 1, position_error_m=e)
+        for mode in ("radio", "survey", "radio-pa", "survey-pa")
+        for seed in (124, 123)
+        for i, e in [(3, 0.4 if seed == 123 else 0.0), (0, 0.0)]
+    ]
+    write_csv(tmp_path / "frames.csv", rows)
+    figs = []
+    monkeypatch.setattr(Figure, "savefig", lambda self, path: figs.append(self))
+    plotter["plot"](tmp_path, direct=tmp_path)
+    panel = figs[0].axes[7]
+    assert "Direct-SLAM" in panel.get_title(loc="left")
+    assert len(panel.lines) == 2
+    for line in panel.lines:
+        np.testing.assert_array_equal(line.get_xdata(), [0, 3])
+        np.testing.assert_allclose(line.get_ydata(), [0.0, 0.4])
+    labels = [t.get_text() for t in figs[0].axes[-1].texts]
+    assert labels.count("0.283") == 4 and labels.count("0.141") == 4
+    with pytest.raises(ValueError, match="seed"):
+        plotter["read_direct"](tmp_path, [0, 3], [1, 4], 125)
+    with pytest.raises(ValueError, match="positions"):
+        plotter["read_direct"](tmp_path, [0, 3], [1, 2], 123)
+    write_csv(tmp_path / "frames.csv", [*rows, rows[0]])
+    with pytest.raises(ValueError, match="duplicate"):
+        plotter["plot"](tmp_path, direct=tmp_path)

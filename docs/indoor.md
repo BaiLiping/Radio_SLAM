@@ -1,8 +1,13 @@
 # 2D indoor radio SLAM at 60 GHz
 
+See the [raw I/Q Direct-SLAM experiment](../Experiment/INDOOR_DIRECT.md)
+for the single-station signal tracker with and without survey increments.
+The [offline player](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/Experiment/outputs/indoor-direct/index.html)
+compares it with a station-only control on the same recordings.
+
 [Download the offline frame viewer](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/docs/indoor/index.html) · [Per-frame errors and changes](indoor/peak-impact.csv) · [Summary](indoor/summary.csv)
 
-This experiment runs all seven estimators on the same recorded observations at
+The seven path estimators run on the same recorded observations at
 45 stationary receiver positions in Kampusareena. The [data revision](https://github.com/BaiLiping/60GHz_Indoor_Data/tree/3678d1a81b6e1bfe9cebdfd8a33098f647cd3bfc)
 contains 565 original representative paths and 1,171 additional candidate peaks.
 The paired experiment uses the original paths once on their own and once with
@@ -11,10 +16,15 @@ Standalone GTSAM bundle adjustment (BA) adds 90 offline estimates. It uses
 all 45 scans for each run, so a later observation can refine an earlier pose.
 Every method starts independently from the same first survey pose.
 
-The third curve shows the [combined MATLAB strongest beam and IEEE 99% run](indoor/tables/combined/frame-results.csv).
-The bottom-right table lists all seven methods and their position RMSE on each input.
+In the seven path panels, the green curve shows the [combined MATLAB strongest beam and IEEE 99% run](indoor/tables/combined/frame-results.csv).
+The bottom-left table gives their position RMSE on each input.
+The Direct-SLAM panel shows the same 45 frames using the raw signals.
+Purple uses the same survey displacements as the path methods. Dashed
+orange uses only the starting pose and a velocity prior. The bottom-right
+table separates seed 123 from the mean of the five per-seed RMSEs and
+includes the station-only control with mapping disabled.
 
-![Position errors by survey frame for original, expanded and combined MATLAB strongest beam plus IEEE 99% inputs](indoor/comparison.png)
+![Position errors and RMSE for seven path methods and the raw I/Q Direct-SLAM tracker](indoor/comparison.png)
 
 The [original run](indoor/canonical/) and [expanded run](indoor/expanded/)
 each include the input hashes, replay scans, survey reference, configuration
@@ -75,12 +85,13 @@ the published IEEE tables.
 Follow the [installation instructions](../README.md#run-isam2) and put the
 data checkout alongside Radio_SLAM. Run the table command above first to include
 the combined curve. Omit `--tables results/indoor-tables` for the
-original and expanded comparison alone.
+original and expanded path inputs alone. Omit `--direct` for a path-only
+plot, or point it to your own [raw I/Q results](../Experiment/INDOOR_DIRECT.md#run-locally).
 
 ```bash
 radio-slam indoor --data ../60GHz_Indoor_Data --paths paired --jobs 6 \
   --output results/indoor
-python scripts/plot_indoor.py results/indoor --tables results/indoor-tables
+python scripts/plot_indoor.py results/indoor --tables results/indoor-tables --direct Experiment/outputs/indoor-direct
 ```
 
 Open `results/indoor/index.html` in a browser. Use the selector, slider,

@@ -177,7 +177,16 @@ offline results directly to the chosen directory. In Python, use
 
 ## Compare the 60 GHz indoor survey
 
-The graph compares three inputs from [60 GHz Indoor Data](https://github.com/BaiLiping/60GHz_Indoor_Data)
+[Direct-SLAM from original I/Q](Experiment/INDOOR_DIRECT.md) · [Download the 60 GHz player](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/Experiment/outputs/indoor-direct/index.html) · [Scores by seed](Experiment/outputs/indoor-direct/summary.csv)
+
+The single-station Direct-SLAM adaptation processed all 45 raw sweeps.
+With only the starting receiver pose and a velocity prior, position RMSE
+averaged 0.340 m over five filter seeds. Disabling reflection mapping gave
+0.309 m. The **Direct-SLAM panel** compares this motion model with exact
+survey increments. The curves use seed 123. The table shows both that seed
+and the average of five runs on the same recordings.
+
+The seven path panels compare three inputs from [60 GHz Indoor Data](https://github.com/BaiLiping/60GHz_Indoor_Data)
 across the same 45 frames. Each curve shows the horizontal position error of
 the SLAM method named in its panel. The **combined** run uses the MATLAB
 strongest beam in place of its matching IEEE 99% path at each position.
@@ -203,7 +212,7 @@ iSAM2 reports each pose online. BA fits the entire survey in one batch.
 | Original paths plus 1,171 extra peaks | 1,736 | 0.220 | 0.198 | [Frame estimates](docs/indoor/expanded/frame-results.csv) |
 | MATLAB strongest beam + IEEE 99% | 267 | 0.213 | 0.243 | [Frame estimates](docs/indoor/tables/combined/frame-results.csv) |
 
-![2D position errors and RMSE for seven SLAM methods using original, expanded and combined MATLAB strongest beam plus IEEE 99% inputs](docs/indoor/comparison.png)
+![Horizontal errors across the 45 survey frames for seven path methods and Direct-SLAM on raw I/Q, with separate RMSE tables](docs/indoor/comparison.png)
 
 [Original vs. expanded per-frame changes](docs/indoor/peak-impact.csv) · [Paired survey summary](docs/indoor/summary.csv)
 
@@ -215,7 +224,7 @@ radio-slam indoor --data ../60GHz_Indoor_Data --paths tables --jobs 6 \
   --output results/indoor-tables
 radio-slam indoor --data ../60GHz_Indoor_Data --paths paired --jobs 6 \
   --output results/indoor
-python scripts/plot_indoor.py results/indoor --tables results/indoor-tables
+python scripts/plot_indoor.py results/indoor --tables results/indoor-tables --direct Experiment/outputs/indoor-direct
 ```
 
 Open `results/indoor/index.html` to step through the new run.

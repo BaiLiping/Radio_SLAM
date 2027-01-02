@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Direct-SLAM · 60 GHz indoor survey</title>
+<style>
+:root{color-scheme:dark;--bg:#072639;--panel:#103447;--plot:#051e2f;--fg:#e6f4fb;--gray:#aecbd8;--line:#305669;--mint:#7ceede;--blue:#8fd3ff;--coral:#ff9478}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 Lato,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1480px,97%);margin:18px auto}header,.row,nav,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}h1{font-size:clamp(23px,2.1vw,36px);line-height:1.15;margin:0}h1 b{color:var(--mint);border-right:1px solid var(--line);margin-right:14px;padding-right:14px}
+h2{font-size:18px;margin:0}p{margin:6px 0;color:var(--gray)}strong{font-weight:700}
+select,button{background:#11394d;font:inherit;color:var(--fg);border:1px solid #477288;padding:8px 11px;border-radius:8px;cursor:pointer;min-height:39px}
+select:hover,button:hover{border-color:var(--mint)}button:disabled{opacity:.42;cursor:default}
+input{accent-color:var(--mint);cursor:pointer}label{display:flex;gap:4px;align-items:center;white-space:nowrap;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+nav{margin:15px 0;padding:12px 0;border-block:1px solid var(--line);gap:9px}
+#play{background:var(--mint);color:var(--plot);font-weight:bold;min-width:82px}
+#seek{flex:1;min-width:110px}.layout{display:grid;grid-template-columns:1.18fr 1fr;gap:14px}
+section{min-width:0;background:var(--panel);border:1px solid var(--line);padding:16px 21px;border-radius:20px}
+.legend{color:var(--gray);font-size:14px;margin:12px 0;gap:7px 17px}
+.legend b{margin-right:3px;font-size:16px}.mint{color:var(--mint)}.coral{color:var(--coral)}.blue{color:var(--blue)}
+canvas{display:block;width:100%;height:auto;border-radius:8px;background:var(--plot);cursor:crosshair}#map{aspect-ratio:1.54}
+#plot{aspect-ratio:2.55;margin-top:8px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;border-bottom:1px solid var(--line);margin-bottom:20px;padding:4px 0 15px}
+small,th{font-size:12px;letter-spacing:1px;color:var(--gray);text-transform:uppercase;font-weight:600}
+output{font-size:clamp(19px,2vw,29px);font-family:ui-monospace,monospace;display:block;margin-top:6px}
+.note,footer{font-size:14px;color:var(--gray);margin-top:12px}footer{margin:12px 5px}
+table{width:100%;text-align:right;border-collapse:collapse;font-size:15px}th,td{padding:9px 5px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
+a{color:var(--blue)}#notice{line-height:1.5;margin:14px 0 0}.tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:14px}
+@media(max-width:900px){main{max-width:740px}.layout{grid-template-columns:1fr}section{padding:13px}.legend{font-size:13px;gap:6px 10px}}
+@media(max-width:560px){body{font-size:14px}main{width:95%}header{gap:4px}select,button{padding:6px 8px}#seek{order:6;flex:1 1 50%}#pos{order:7}#scope{width:100%}h1 b{display:block;border:none;margin-bottom:6px}table{font-size:13px}th,small{font-size:10px;letter-spacing:.3px}nav{gap:7px}#map{aspect-ratio:1.12}#plot{aspect-ratio:1.78}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><h1><b>Direct-SLAM</b>60 GHz indoor survey</h1>
+<p>Kampusareena, Tampere University · 45 positions · 31,752 beam pairs per position</p></div>
+<div class="tools"><select id="scope" aria-label="Motion input"><option value="radio">Starting pose + I/Q</option><option value="survey">Survey increments + I/Q</option></select><select id="seed" aria-label="Particle seed"></select></div>
+</header>
+<nav aria-label="Position controls">
+<button id="prev" aria-label="Previous position">◀</button><button id="play">Play</button><button id="next" aria-label="Next position">▶</button>
+<input id="seek" type="range" min="0" max="44" aria-label="Survey frame">
+<select id="pos" aria-label="Position"></select>
+<select id="speed" aria-label="Speed"><option value="800">0.5×</option><option selected value="400">1×</option><option value="200">2×</option></select>
+</nav>
+<div class="layout">
+<section>
+<div class="row"><h2>Receiver and estimated map</h2><button id="zoom">Full map</button></div>
+<div class="legend"><span><b class="mint">○</b>Survey</span><span><b class="coral">◆</b>Direct-SLAM</span><span><b class="blue">▲</b>Station</span><span><b class="blue">□</b>Virtual anchor</span></div>
+<canvas id="map" aria-label="Floor plan and receiver trajectory"></canvas>
+<div class="legend"><label><input id="floor" type="checkbox" checked>Floor plan</label><label><input id="wall" type="checkbox" checked>Inferred walls</label><label><input id="paths" type="checkbox">Reflection paths</label><label><input id="pa" type="checkbox">Station-only track</label></div>
+<p class="note">Dashed lines bisect station–anchor pairs. They are reflection hypotheses. The floor plan is shown only for reference.</p>
+</section>
+<section>
+<div class="metrics">
+<div><small>Position</small><output id="number"></output></div><div><small>Virtual anchors</small><output id="count"></output></div><div><small>Position error</small><output class="coral" id="err"></output></div>
+</div>
+<h2>Horizontal position error (m)</h2>
+<canvas id="plot" aria-label="Horizontal position error for both runs at each position"></canvas>
+<table>
+<thead><tr><th>Tracker</th><th>Current (m)</th><th>45-point RMSE (m)</th></tr></thead>
+<tbody><tr><td class="coral">◆ Direct-SLAM</td><td id="e0"></td><td id="r0"></td></tr>
+<tr><td class="blue">● Station only</td><td id="e1"></td><td id="r1"></td></tr></tbody>
+</table>
+<p class="note" id="notice"></p>
+<p class="note">Both runs use the same complex PRS sweeps. Station only disables the virtual-anchor map. The seed changes particle sampling on this one survey.</p>
+</section>
+</div>
+<footer>Use ← and → to step, Space to play, or click the error plot. Each frame is one stationary sweep. Playback speed is illustrative. <a href="https://doi.org/10.21227/xskh-dk87">Data and floor plan by Rastorgueva-Foi et al.</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>
+</main>
+<script>
+"use strict";
+const D=/*DATA*/null, $=id=>document.getElementById(id);
+const coral="#ff9478",blue="#8fd3ff",mint="#7ceede",gray="#aecbd8",grid="#234152";
+let index=44, full=false, timer=null, mode, runs, errors, project;
+const floors=D.floor.map(p=>new Path2D(p)),norm=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+for(const id of Object.keys(D.tracks))$("seed").add(new Option("Seed "+id,id));
+D.ref.forEach((v,i)=>$("pos").add(new Option("Position "+(i+1),i)));
+function canvas(id){
+ const node=$(id), w=node.clientWidth,h=node.clientHeight, r=Math.min(3,Math.max(2,devicePixelRatio));
+ node.width=Math.round(w*r);node.height=Math.round(h*r);
+ const c=node.getContext("2d");c.scale(r,r);c.lineJoin="round";c.lineCap="round";c.font=(w<460?10:12)+"px system-ui";c.fillStyle=gray;return [c,w,h];
+}
+function line(c,points,color,width=1,dash=[]){
+ c.beginPath();c.strokeStyle=color;c.lineWidth=width;c.setLineDash(dash);points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.stroke();c.setLineDash([]);
+}
+function mark(c,[x,y],r,col,style){
+ c.save();c.translate(x,y);c.fillStyle=col;c.strokeStyle=col;c.lineWidth=2;c.beginPath();
+ if(style==="tx"){c.moveTo(0,-r*1.25);c.lineTo(r,r);c.lineTo(-r,r);c.closePath()}
+ else if(style==="va"||style==="ue"){if(style==="ue")c.rotate(Math.PI/4);c.rect(-r,-r,r*2,r*2)}
+ else c.arc(0,0,r,0,Math.PI*2);
+ if(style==="va"||style==="truth")c.stroke();else c.fill();c.restore();
+}
+function drawMap(){
+ const [c,w,h]=canvas("map"), f=runs[0][index], x0=full?-2:0.6,y0=full?-8:-1.6;
+ const s=full?Math.min((w-18)/56,(h-18)/45):Math.min((w-22)/15,(h-24)/10.5);
+ const px=([x,y])=>[w/2+(x-x0)*s,h/2-(y-y0)*s];project=px;
+ const segment=(pts,...args)=>line(c,pts.map(px),...args);
+ for(let i=-40;i<=40;i+=full?5:2){segment([[i,-50],[i,50]],grid,.7);segment([[-60,i],[60,i]],grid,.7)}
+ if($("floor").checked){
+  c.save();c.translate(...px([0,0]));c.scale(s,-s);c.strokeStyle="#cce4ed";c.globalAlpha=.35;c.lineWidth=1.2/s;
+  c.stroke(floors[0]);c.setLineDash([.34,.19]);c.stroke(floors[1]);c.restore();
+ }
+ const b=D.tx,p=f.p;
+ for(const {0:x,1:y} of f.va){
+  const u=x-b[0],v=y-b[1],d=Math.hypot(u,v),m=(x+b[0])/2,n=(y+b[1])/2;
+  if($("wall").checked&&d>0)segment([[m-v/d*65,n+u/d*65],[m+v/d*65,n-u/d*65]],"#8fd3ffb3",1.3,[6,5]);
+  const t=((m-p[0])*u+(n-p[1])*v)/((x-p[0])*u+(y-p[1])*v);
+  if($("paths").checked&&t>0&&t<1)segment([p,[p[0]+t*(x-p[0]),p[1]+t*(y-p[1])],b],"#b8dffe",1.35,[2,4]);
+  mark(c,px([x,y]),4.5,blue,"va");
+ }
+ segment(D.ref,mint,1.6,[5,5]); D.ref.forEach(q=>mark(c,px(q),1.9,mint));
+ if($("pa").checked)segment(runs[1].slice(0,index+1).map(q=>q.p),blue,2);
+ segment(runs[0].slice(0,index+1).map(q=>q.p),coral,2.3);
+ mark(c,px(b),7,blue,"tx");mark(c,px(D.ref[index]),8,mint,"truth");mark(c,px(p),5,coral,"ue");
+ const span=full?5:2;
+ line(c,[[17,h-16],[17+s*span,h-16]],gray,2);c.fillStyle="#eaf7ff";c.fillText(span+" m",17,h-23);
+}
+function chart(){
+ const [c,w,h]=canvas("plot"), X=i=>39+i*(w-56)/44,Y=e=>h-26-e*(h-42);
+ c.textAlign="right";
+ for(let j=0;j<=4;j++){const v=j/4;line(c,[[37,Y(v)],[w-13,Y(v)]],grid);c.fillText(v.toFixed(2),31,Y(v)+4)}
+ c.textAlign="center";for(const n of [1,10,20,30,40,45]){line(c,[[X(n-1),12],[X(n-1),h-26]],grid);c.fillText(n,X(n-1),h-8)}
+ line(c,[[X(index),9],[X(index),h-23]],gray,1.4,[3,3]);
+ for(const j of [1,0]){
+  const points=errors[j].map((e,i)=>[X(i),Y(e)]),color=j?blue:coral;
+  line(c,points,color,2,j?[5,4]:[]);mark(c,points[index],4.6,color,j?"dot":"ue");
+ }
+}
+function draw(){
+ mode=$("scope").value;
+ const series=D.tracks[$("seed").value];runs=[series[mode],series[mode+"-pa"]];
+ errors=runs.map(run=>run.map((r,i)=>norm(r.p,D.ref[i])));
+ $("number").textContent=(index+1)+" / 45";$("count").textContent=runs[0][index].va.length;$("err").textContent=errors[0][index].toFixed(3)+" m";
+ $("notice").textContent=mode==="radio"?"Only the initial receiver pose is supplied. Subsequent motion is inferred from I/Q using a velocity prior.":"This run uses exact survey displacements. Those controls alone reproduce the surveyed route.";
+ errors.forEach((e,j)=>{$("e"+j).textContent=e[index].toFixed(3);$("r"+j).textContent=Math.sqrt(e.reduce((s,v)=>s+v*v,0)/45).toFixed(3)});
+ $("prev").disabled=index===0;$("next").disabled=index===44;$("seek").value=$("pos").value=index;
+ $("zoom").textContent=full?"Route view":"Full map";drawMap();chart();
+}
+function save(){history.replaceState(null,"","#"+new URLSearchParams({frame:index,mode,seed:$("seed").value}))}
+function stop(){clearInterval(timer);timer=null;$("play").textContent="Play"}
+function jump(i){stop();index=Math.max(0,Math.min(44,i));draw();save()}
+function play(){
+ if(timer!==null){stop();save();return}
+ if(index===44)index=0;draw();$("play").textContent="Pause";
+ timer=setInterval(()=>{index++;draw();if(index===44){stop();save()}},Number($("speed").value));
+}
+$("play").onclick=play;$("prev").onclick=()=>jump(index-1);$("next").onclick=()=>jump(index+1);
+$("pos").onchange=$("seek").oninput=e=>jump(Number(e.target.value));
+$("scope").onchange=$("seed").onchange=()=>jump(index);
+$("speed").onchange=()=>{if(timer!==null){stop();play()}};
+$("zoom").onclick=()=>{full=!full;draw()};
+for(const key of ["floor","wall","paths","pa"])$(key).onchange=drawMap;
+$("plot").onclick=e=>jump(Math.round((e.offsetX-39)*44/($("plot").clientWidth-56)));
+$("map").onclick=e=>{const distances=D.ref.map(q=>norm(project(q),[e.offsetX,e.offsetY]));jump(distances.indexOf(Math.min(...distances)))};
+document.addEventListener("keydown",e=>{
+ if(e.target.matches("input,select")||e.target.matches("button")&&e.key===" ")return;
+ if(!["ArrowLeft","ArrowRight"," ","Home","End"].includes(e.key))return;e.preventDefault();
+ if(e.key===" ")play();else jump(e.key==="Home"?0:e.key==="End"?44:index+(e.key==="ArrowLeft"?-1:1));
+});
+function init(){
+ const q=new URLSearchParams(location.hash.slice(1));stop();
+ if(Object.hasOwn(D.tracks,q.get("seed")))$("seed").value=q.get("seed");
+ $("scope").value=q.get("mode")==="survey"?"survey":"radio";
+ index=Math.max(0,Math.min(44,Number.parseInt(q.get("frame")??"44")||0));draw();
+}
+window.addEventListener("hashchange",init);window.addEventListener("resize",draw);init();
+</script>
+</body>
+</html>

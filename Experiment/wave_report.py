@@ -428,7 +428,7 @@ def frame_comparison(new, directory=DATA):
         "![Online iSAM2 and standalone BA on the same OFDM scans](graph_comparison.png)",
         "",
         "The receiver metrics are root mean squares over trials at each frame. "
-        "The [main table](../../../README.md#ofdm-experiment-with-the-ge-et-al-2022-scenario) "
+        "The [main table](../../../README.md#ofdm-experiment) "
         "averages the 40-frame RMSE of each trajectory. Map scores are mean GOSPA "
         "against four virtual anchors and four scatterers.",
         "",
