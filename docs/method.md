@@ -2,7 +2,8 @@
 
 [Run a lap](../README.md) · [Source guide](../radio_slam/README.md) · [Validation](validation.md)
 
-The online filters process one unlabelled scan at a time through
+For raw I/Q signals, see [Direct-SLAM and the OFDM experiment](../Experiment/DIRECT.md).
+The online path filters process one unlabelled scan at a time through
 [`RadioSLAM.step`](../radio_slam/slam.py). The offline solver processes
 a complete sequence through [`BundleAdjustment.solve`](../radio_slam/bundle.py).
 Reobserved landmarks can correct the receiver pose even when the direct

@@ -471,7 +471,7 @@ def timing(times):
         f,
         0.06,
         0.095,
-        "The exact beam schedule, original EK software and merge convention were unavailable. See Replication/README.md for the full audit.",
+        "The exact beam schedule, original EK software and merge convention were unavailable. See Experiment/README.md for the full audit.",
         10.6,
     )
     return f

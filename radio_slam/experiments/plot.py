@@ -196,3 +196,40 @@ def plot_results(path, config, estimates, reference=None, metrics=None):
         )
     bottom.set_xlabel("Source frame")
     fig.savefig(path)
+
+
+def plot_direct(path, config, result, truth=None):
+    """Show the two-anchor map and receiver track at their own spatial scales."""
+    fig = Figure(figsize=(12, 5), dpi=150, layout="constrained")
+    FigureCanvasAgg(fig)
+    route, local = fig.subplots(1, 2)
+    fig.suptitle(
+        f"Direct-SLAM    /    {config.bandwidth_mhz} MHz    /    Model {config.intensity_model}    /    {len(result.states)} frames",
+        color=INK,
+        fontsize=15,
+        fontweight="bold",
+    )
+    _style(route, "Physical and virtual anchors")
+    _style(local, "Receiver trajectory")
+    for ax in (route, local):
+        _line(ax, *result.states[:, :2].T, BLUE, "Receiver")
+        ax.scatter(*result.states[-1, :2], color=BLUE, zorder=4, s=22)
+        ax.set_xlabel("World x (m)")
+        ax.set_ylabel("World y (m)")
+        ax.set_aspect("equal", adjustable="datalim")
+        ax.margins(0.1)
+    if truth is not None:
+        local.plot(*truth.T, color=INK, ls="--", label="True route")
+    for pa, (point, color) in enumerate(zip(config.anchors_m, [ORANGE, TEAL], strict=True), 1):
+        route.scatter(*point, color=color, marker="^", s=70, label=f"Anchor {pa}")
+        rows = result.anchors
+        va = rows[(rows[:, 0] == len(result.states)) & (rows[:, 1] == pa), 2:4]
+        if len(va):
+            route.scatter(
+                *va.T, marker="s", facecolors="none", edgecolors=color, s=50, label=f"VA {pa}"
+            )
+    for ax in (route, local):
+        ax.legend(
+            loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=3, frameon=False, fontsize=9
+        )
+    fig.savefig(path)

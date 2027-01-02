@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "radio-slam"
 version = "0.1.1"
-description = "Radio SLAM with RFS filters, belief propagation, GTSAM iSAM2 and standalone bundle adjustment"
+description = "Radio SLAM with RFS filters, belief propagation, GTSAM iSAM2, bundle adjustment and optional Direct-SLAM"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -24,6 +24,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=7", "ruff>=0.9", "build>=1.2"]
 plot = ["matplotlib>=3.8"]
+direct-slam = [
+  "Direct-SLAM @ git+https://github.com/meyer-ucsd/CodeReleases.git@18435caf88446e7a9033a97dc42e98376d23ddd5#subdirectory=Direct-SLAM",
+]
 # Keep the existing explicit install option for compatibility.
 isam2 = ["gtsam==4.3.0"]
 

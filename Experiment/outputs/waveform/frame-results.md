@@ -1,4 +1,4 @@
-# OFDM replication by frame
+# OFDM experiment by frame
 
 Each row compares the same frame of a 40-scan lap. The EK methods, online iSAM2 and standalone bundle adjustment (BA) use all 1,000 laps. The three particle methods use the first ten. Parentheses give the hypothesis limit per particle.
 
@@ -8,7 +8,7 @@ Online methods use observations through the indicated frame. Both iSAM2 and BA u
 
 ![Online iSAM2 and standalone BA on the same OFDM scans](graph_comparison.png)
 
-The receiver metrics are root mean squares over trials at each frame. The [main table](../../../README.md#ge-et-al-2022-replication-on-our-code) averages the 40-frame RMSE of each trajectory. Map scores are mean GOSPA against four virtual anchors and four scatterers.
+The receiver metrics are root mean squares over trials at each frame. The [main table](../../../README.md#ofdm-experiment-with-the-ge-et-al-2022-scenario) averages the 40-frame RMSE of each trajectory. Map scores are mean GOSPA against four virtual anchors and four scatterers.
 
 ## Position RMSE (m)
 

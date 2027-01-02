@@ -3,8 +3,7 @@
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
-from radio_slam.shared.geometry import measurement
-from Replication.channel import (
+from Experiment.channel import (
     ENERGY_PER_TONE,
     FREQUENCIES,
     N0,
@@ -13,6 +12,7 @@ from Replication.channel import (
     _information,
     channel_covariance,
 )
+from radio_slam.shared.geometry import measurement
 
 
 def test_pilot_energy_and_gain_model():

@@ -16,6 +16,8 @@ class RadioSLAM:
     """
 
     def __init__(self, config: Config, *, seed: int | None = None):
+        if config.filter_name == "direct-slam":
+            raise ValueError("Use DirectSLAM(config, seed=seed).solve(signals) for I/Q data")
         if config.filter_name == "ba":
             raise ValueError("BA is offline. Use BundleAdjustment(config).solve(scans)")
         self.config = config

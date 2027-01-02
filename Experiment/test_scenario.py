@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 
+from Experiment.scenario import _path_variance, config, simulate
 from radio_slam.experiments.simulation import Reference
 from radio_slam.model import Config, Scan
 from radio_slam.shared.geometry import measurement, residual
-from Replication.scenario import _path_variance, config, simulate
 
 
 def test_prior_and_per_scan_variances():

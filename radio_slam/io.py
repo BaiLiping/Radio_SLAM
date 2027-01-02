@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .direct_slam import DirectConfig
 from .model import Config, Scan
 
 
@@ -52,6 +53,10 @@ def read_config(path):
         raise ValueError("filter_seed must be a nonnegative integer")
     try:
         settings = data["config"]
+        if isinstance(settings, dict) and settings.get("filter_name") == "direct-slam":
+            if not 2001 <= seed <= 2100:
+                raise ValueError("Direct-SLAM filter_seed must be 2001 to 2100")
+            return DirectConfig(**settings), seed
         # Older indoor replays stored a common, deterministic height in the
         # 3D container. Remove just that coordinate, never a free state.
         if (

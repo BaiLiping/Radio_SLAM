@@ -15,10 +15,12 @@ RFS_FILTERS = ("pmbm", "gnn-pmb", "pmb")
 BP_FILTERS = ("bp-ekf", "bp-pf")
 PARTICLE_FILTERS = RFS_FILTERS + BP_FILTERS
 FILTERS = PARTICLE_FILTERS + ("isam2",)
+# Only FILTERS accept individual Scan objects. BA and Direct-SLAM take sequences.
+METHODS = (*FILTERS, "ba", "direct-slam")
 
 
 def available_filters():
-    """Include iSAM2 in paired runs when GTSAM is installed."""
+    """Online path filters usable in paired runs on the same scans."""
     return FILTERS if find_spec("gtsam") is not None else PARTICLE_FILTERS
 
 
@@ -106,6 +108,8 @@ class Config:
             raise ValueError("motion_candidates must be a positive integer")
         if not any(self.initial_std) and not any(self.process_std):
             raise ValueError("Specify uncertainty in the prior or motion")
+        if self.filter_name == "direct-slam":
+            raise ValueError("Direct-SLAM requires DirectConfig and two-anchor I/Q signals")
         if self.filter_name not in (*FILTERS, "ba"):
             raise ValueError(f"Choose one of {', '.join((*FILTERS, 'ba'))}")
         if type(self.isam2_min_hits) is not int or self.isam2_min_hits < 2:

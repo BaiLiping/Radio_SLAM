@@ -3,11 +3,11 @@
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 
+from Experiment import waveform
+from Experiment.channel import ENERGY_PER_TONE, N0, _channel
+from Experiment.scenario import simulate
+from Experiment.test_channel import _mean_signal
 from radio_slam.shared.geometry import residual
-from Replication import waveform
-from Replication.channel import ENERGY_PER_TONE, N0, _channel
-from Replication.scenario import simulate
-from Replication.test_channel import _mean_signal
 
 
 def test_complex_noise_projection_matches_dense_jacobian():

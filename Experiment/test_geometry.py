@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from scipy.stats import multivariate_normal
 
+from Experiment.geometry import birth, path
 from radio_slam.shared.geometry import measurement, residual
-from Replication.geometry import birth, path
 
 BS = np.array([0.0, 0.0, 40.0])
 UE = np.array([70.7285, 0.0, 0.0, np.pi / 2, 300.0])

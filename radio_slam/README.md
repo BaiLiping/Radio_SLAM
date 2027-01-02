@@ -2,7 +2,8 @@
 
 Start with [`RadioSLAM.step`](slam.py) for online estimates or
 [`BundleAdjustment.solve`](bundle.py) for a complete sequence. In `demo`
-and `replay`, `--filter` selects the method through [`Config.filter_name`](model.py).
+and `replay`, `--filter` selects the method. Path scans use [`Config`](model.py).
+UCSD's two-anchor signals use [`DirectConfig`](direct_slam.py).
 
 | Method | Filter name | Start reading here | Map representation |
 | --- | --- | --- | --- |
@@ -10,8 +11,15 @@ and `replay`, `--filter` selects the method through [`Config.filter_name`](model
 | [PMBM SLAM and variants](pmbm_slam/) | `pmbm`, `gnn-pmb`, `pmb` | [`ConditionalMapFilter.update`](pmbm_slam/filter.py) | A separate map for each receiver particle. |
 | [GTSAM iSAM2](isam2/) | `isam2` (default) | [`ISAM2SLAM.step`](isam2/smoother.py) | A joint graph of the receiver trajectory and 2D or 3D landmarks. |
 | [GTSAM bundle adjustment](../docs/method.md#offline-bundle-adjustment) | `ba` (offline) | [`BundleAdjustment.solve`](bundle.py) | A standalone batch graph for the complete trajectory and static map. |
+| [Direct-SLAM](../Experiment/DIRECT.md) | `direct-slam` | [`DirectSLAM.solve`](direct_slam.py) | A set of virtual anchors for each physical anchor, inferred from complex I/Q signals. |
 
 ## Follow the update
+
+- **Direct-SLAM** calls UCSD's PyTorch tracker for two-anchor signals.
+  The single-station [OFDM experiment](../Experiment/direct_slam.py)
+  uses the same library's messages with our own MIMO signal model.
+  [`METHODS`](model.py) lists the CLI choices. `available_filters()`
+  lists only the online methods that accept individual path scans.
 
 - **BP SLAM** uses [`evidence.py`](bp_slam/evidence.py) to evaluate each
   landmark. BP-EKF uses a Gaussian belief and BP-PF uses a particle cloud.

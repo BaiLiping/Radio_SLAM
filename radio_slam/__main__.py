@@ -15,7 +15,7 @@ from .io import (
     write_csv,
     write_jsonl,
 )
-from .model import FILTERS, Config
+from .model import METHODS, Config
 from .slam import RadioSLAM
 
 
@@ -43,35 +43,66 @@ def run(args):
             yaw_std_deg=args.yaw_std_deg,
         )
         return
-    if args.plot:
-        from .experiments.plot import plot_results
-
     overrides = {
-        key: getattr(args, key)
+        key: value
         for key in (
+            "particles",
+            "initial_candidates",
+            "motion_candidates",
+            "scatterer_range",
             "bp_landmark_particles",
             "bp_max_iterations",
             "bp_tolerance",
             "isam2_min_hits",
         )
-        if getattr(args, key) is not None
+        if (value := getattr(args, key, None)) is not None
     }
+    if args.command == "replay":
+        config, seed = read_config(args.config)
+        if config.filter_name == "direct-slam" or args.filter == "direct-slam" or args.signals:
+            if (
+                config.filter_name != "direct-slam"
+                or args.filter not in (None, "direct-slam")
+                or args.signals is None
+            ):
+                raise ValueError(
+                    "Direct-SLAM needs a direct-slam config and --signals signals.npy. Path filters need a path config and --scans."
+                )
+            if overrides:
+                raise ValueError("Path filter settings cannot be used with Direct-SLAM")
+            from .experiments.direct import run_direct
+
+            run_direct(output, config, seed, args.signals, plot=args.plot)
+            return
+    elif args.filter == "direct-slam":
+        if overrides or args.seed is not None or args.filter_seed is not None:
+            raise ValueError(
+                "Direct-SLAM uses fixed particle counts and --trial for both seeds. Omit path filter settings."
+            )
+        from .experiments.direct import demo_direct
+
+        demo_direct(
+            output, args.frames, args.bandwidth_mhz, args.trial, args.intensity_model, args.plot
+        )
+        return
+    elif any(v is not None for v in (args.bandwidth_mhz, args.trial, args.intensity_model)):
+        raise ValueError(
+            "--trial, --bandwidth-mhz and --intensity-model require --filter direct-slam"
+        )
+    if args.plot:
+        from .experiments.plot import plot_results
+
     if args.filter is not None:
         overrides["filter_name"] = args.filter
     if args.command == "demo":
         from .experiments.simulation import demo_config, score, simulate
 
-        config = demo_config(
-            particles=args.particles,
-            initial_candidates=args.initial_candidates,
-            motion_candidates=args.motion_candidates,
-            scatterer_range=args.scatterer_range,
-            **overrides,
+        config = demo_config(**overrides)
+        seed = 123 if args.filter_seed is None else args.filter_seed
+        scans, reference = simulate(
+            config, seed=7 if args.seed is None else args.seed, frames=args.frames
         )
-        seed = args.filter_seed
-        scans, reference = simulate(config, seed=args.seed, frames=args.frames)
     else:
-        config, seed = read_config(args.config)
         config = replace(config, **overrides)
         scans = read_scans(args.scans)
         reference = None
@@ -131,35 +162,44 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    methods = sorted((*FILTERS, "ba"), key=lambda name: name != Config.filter_name)
-    demo = commands.add_parser("demo", help="Run the synthetic one-lap example")
+    methods = sorted(METHODS, key=lambda name: name != Config.filter_name)
+    demo = commands.add_parser(
+        "demo", help="Run the synthetic lap or UCSD Direct-SLAM signal example"
+    )
     demo.add_argument(
-        "--particles", type=int, default=64, help="Receiver particles for RFS and BP"
+        "--particles", type=int, help="Receiver particles for RFS and BP (default 64)"
     )
     demo.add_argument(
         "--initial-candidates",
         type=int,
-        default=64,
-        help="First-scan proposals per particle, 1 for ordinary prior sampling",
+        help="First-scan proposals per particle (default 64), 1 for ordinary prior sampling",
     )
     demo.add_argument(
         "--motion-candidates",
         type=int,
-        default=32,
-        help="Process proposals per ancestor, 1 for ordinary motion sampling",
+        help="Process proposals per ancestor (default 32), 1 for ordinary motion sampling",
     )
     demo.add_argument(
         "--scatterer-range",
         type=float,
-        default=50.0,
         help="3D visibility radius for scatterers in metres (default 50)",
     )
-    demo.add_argument("--seed", type=int, default=7, help="Simulation seed")
-    demo.add_argument("--filter-seed", type=int, default=123, help="Independent particle seed")
-    demo.add_argument("--frames", type=int, default=40)
+    demo.add_argument("--seed", type=int, help="Lap simulation seed (default 7)")
+    demo.add_argument("--filter-seed", type=int, help="Lap particle seed (default 123)")
+    demo.add_argument(
+        "--frames", type=int, default=40, help="Frames (default 40, Direct-SLAM 1 to 679)"
+    )
+    direct = demo.add_argument_group("UCSD Direct-SLAM signal demo")
+    direct.add_argument(
+        "--bandwidth-mhz", type=int, choices=(300, 400, 600), help="Default 300"
+    )
+    direct.add_argument(
+        "--trial", type=int, help="Signal and tracker trial from 1 to 100 (default 1)"
+    )
+    direct.add_argument("--intensity-model", choices=("A", "B", "C"), help="Default B")
     compare = commands.add_parser(
         "compare",
-        help="Compare all installed methods on paired laps",
+        help="Compare installed path methods on paired laps",
     )
     compare.add_argument("--trials", type=int, default=30, help="Paired laps, default 30")
     compare.add_argument("--first-seed", type=int, default=300, help="First simulation seed")
@@ -198,11 +238,13 @@ def main(argv=None):
         default=1.0,
         help="Yaw process standard deviation in degrees per step",
     )
-    replay = commands.add_parser("replay", help="Process unlabelled radio scans")
+    replay = commands.add_parser("replay", help="Process unlabelled scans or Direct-SLAM I/Q")
     replay.add_argument(
         "--config", type=Path, required=True, help="JSON with config and filter_seed"
     )
-    replay.add_argument("--scans", type=Path, required=True, help="One JSON record per scan")
+    source = replay.add_mutually_exclusive_group(required=True)
+    source.add_argument("--scans", type=Path, help="One JSON record per path scan")
+    source.add_argument("--signals", type=Path, help="Direct-SLAM two-anchor I/Q array (.npy)")
     for command in (demo, replay):
         selection = command.add_mutually_exclusive_group()
         selection.add_argument(

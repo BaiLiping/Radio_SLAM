@@ -9,12 +9,12 @@ from bayesian_filter.distributions import Gaussian
 from rfs_filters.filters.pmb import PMB
 from rfs_filters.filters.pmbm import PMBM, Hypothesis
 
+from Experiment.adapter import JointEK, reduce_map
+from Experiment.run import EK, evaluate, settings
+from Experiment.scenario import DT, SPEED, TURN_RATE, simulate
 from radio_slam import Landmark, Mode, RadioSLAM, Scan
 from radio_slam.pmbm_slam.tracks import extract
 from radio_slam.shared.geometry import move
-from Replication.adapter import JointEK, reduce_map
-from Replication.run import EK, evaluate, settings
-from Replication.scenario import DT, SPEED, TURN_RATE, simulate
 
 
 def test_engine_dispatch_and_single_history():
@@ -107,7 +107,7 @@ def test_scoring_cannot_change_posterior():
 
 
 def test_primary_paper_parameters_and_poisson_thinning():
-    from Replication.run import particle_model
+    from Experiment.run import particle_model
 
     cfg = replace(settings("joint"), particles=6)
     assert cfg.initial_mass == (1.5e-5, 1.5e-5)
@@ -121,8 +121,8 @@ def test_primary_paper_parameters_and_poisson_thinning():
 
 
 def test_reporting_merge_uses_50_squared_mahalanobis_without_mutating_map():
+    from Experiment.readout import merge_report
     from radio_slam import Estimate
-    from Replication.readout import merge_report
 
     def track(i, x):
         return Landmark(

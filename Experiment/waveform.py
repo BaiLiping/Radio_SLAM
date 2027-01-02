@@ -29,6 +29,7 @@ from .channel import (
 # Eq. 2 defines a reflector by a plane point and a unit normal. These are
 # physical walls in metres. Only the derived image points enter the scorer.
 BS = np.array([0.0, 0.0, 40.0])
+SLOPE = -2j * np.pi * FREQUENCIES / C
 NORMALS = np.array([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]])
 WALLS = 100 * NORMALS
 SP = 99 * NORMALS + [0, 0, 10]
@@ -103,29 +104,46 @@ class Observation:
         return self.covariance[idx[:, :, None], idx[:, None, :]]
 
 
+def _pilot_grid(state, rng):
+    """Synthesize the noisy pilot grid before any channel estimation."""
+    z, gain = rays(state)
+    tx = tuple(a @ PILOTS.T for a in _steering(z[:, 1:3], TX))
+    rx = _steering(z[:, 3:], RX)
+    amp = np.sqrt(ENERGY_PER_TONE) * gain[:, None] * np.exp(z[:, :1] * SLOPE)
+    spatial = tx[0][:, :, None] * rx[0][:, None, :]
+    mean = (amp.T @ spatial.reshape(len(z), -1)).reshape(len(SLOPE), len(PILOTS), len(RX))
+    awgn = rng.standard_normal((*mean.shape, 2))
+    received = mean + np.sqrt(N0) * (awgn[..., 0] + 1j * awgn[..., 1])
+    return received, mean, z, gain, amp, spatial, tx, rx
+
+
+def received_grids(seed):
+    """Yield only the complex observations, using the same two streams as generate."""
+    streams = np.random.SeedSequence(seed).spawn(6)
+    motion, thermal = (np.random.default_rng(streams[i]) for i in (0, 5))
+    state = INITIAL.copy()
+    for _ in range(STEPS):
+        state = propagate(state, motion.normal(size=5))
+        yield _pilot_grid(state, thermal)[0]
+
+
 def observe(state, rng):
-    """Synthesize y in Eq. 3, then project its noise onto the joint likelihood score.
+    """Project the pilot noise onto the joint likelihood score.
 
     The real and imaginary thermal-noise quadratures each have variance N0,
     consistent with Re(J^H J)/N0 in reference [52], Eq. 10. Normalized gain
     increments are nuisance coordinates. The score approximation is local
     about the simulated rays, so no blind phase/delay ambiguity is resolved.
     """
-    z, gain = rays(state)
-    tx, tx_az, tx_el = (a @ PILOTS.T for a in _steering(z[:, 1:3], TX))
-    rx, rx_az, rx_el = _steering(z[:, 3:], RX)
-    slope = -2j * np.pi * FREQUENCIES / C
-    amp = np.sqrt(ENERGY_PER_TONE) * gain[:, None] * np.exp(z[:, :1] * slope)
-    spatial = tx[:, :, None] * rx[:, None, :]
-    mean = (amp.T @ spatial.reshape(len(z), -1)).reshape(len(slope), len(PILOTS), len(RX))
-    awgn = rng.standard_normal((*mean.shape, 2))
-    received = mean + np.sqrt(N0) * (awgn[..., 0] + 1j * awgn[..., 1])
+    received, mean, z, gain, amp, spatial, transmit, receive = _pilot_grid(state, rng)
+    tx, tx_az, tx_el = transmit
+    rx, rx_az, rx_el = receive
 
     # Factor the tensor contractions, keeping the SAME complex residual for
     # every path. No dense 16384 x 7L Jacobian is needed.
-    residual = (received - mean).reshape(len(slope), -1)
+    residual = (received - mean).reshape(len(SLOPE), -1)
     along = (amp.conj() @ residual).reshape(spatial.shape)
-    delay = ((amp * slope).conj() @ residual).reshape(spatial.shape)
+    delay = ((amp * SLOPE).conj() @ residual).reshape(spatial.shape)
 
     def inner(x, y):
         return np.sum(x.conj() * y, axis=(1, 2))
@@ -155,7 +173,7 @@ def observe(state, rng):
     return Observation(z, gain, mean, received, errors.reshape(-1, 5), cov)
 
 
-def generate(seed, *, audit=None, example=None):
+def generate(seed, *, audit=None, example=None, signal_digest=None):
     """The channel simulator has no dependency on the estimator or its prior.
 
     Match every old trial's motion, detection, clutter, and permutation RNG
@@ -171,6 +189,8 @@ def generate(seed, *, audit=None, example=None):
         state = propagate(state, motion.normal(size=5))
         states[k], times[k] = state, k * DT
         obs = observe(state, thermal)
+        if signal_digest is not None:
+            signal_digest.update(obs.received.astype("<c16", copy=False).tobytes())
         detected = sensor.random(len(obs.paths)) < 0.9
         # The previous generator consumed 5 normals per retained path here.
         sensor.normal(size=(detected.sum(), 5))

@@ -1,10 +1,12 @@
-# Ge et al. (2022) with the public Radio_SLAM implementation
+# Radio SLAM experiment with the Ge et al. (2022) scenario
+
+[Watch the methods](outputs/waveform/Radio-SLAM.mp4) · [Offline player](outputs/waveform/playback.html) · [Direct-SLAM on the noisy grids](DIRECT.md)
 
 **New experiment.** The [OFDM environment rerun](WAVEFORM.md) preserves the results below for comparison and uses a shared physical noise realization for all paths. This page documents the earlier generator. The [40-frame comparison](outputs/waveform/frame-results.md) includes [online iSAM2 and standalone offline bundle adjustment](WAVEFORM.md#isam2-and-offline-bundle-adjustment).
 
 [Four-page report](outputs/comparison.pdf) · [Summary](outputs/summary.csv) · [Trial scores](outputs/trials.csv) · [Per-step means](outputs/curves.csv) · [Paired differences](outputs/paired.csv) · [Serial timing](outputs/timing.csv)
 
-**We achieved a partial replication.** The direct public particle method averaged **0.905 m** position RMSE compared with approximately **0.148 m** in Figure 7. Only 2 of 10 runs reported four virtual anchors (VAs) and four scattering points (SPs) at update 40. The median effective particle count was 1.07 of 2,000 before resampling. The EK-PMBM reconstruction averaged **0.903 m** with a median of **0.311 m**. Large errors matter here. Eighty EK-PMBM trials exceeded 1 m and all contribute to the mean.
+**Experiment results.** The direct public particle method averaged **0.905 m** position RMSE compared with approximately **0.148 m** in Figure 7. Only 2 of 10 runs reported four virtual anchors (VAs) and four scattering points (SPs) at update 40. The median effective particle count was 1.07 of 2,000 before resampling. The EK-PMBM reconstruction averaged **0.903 m** with a median of **0.311 m**. Large errors matter here. Eighty EK-PMBM trials exceeded 1 m and all contribute to the mean.
 
 The [article](https://doi.org/10.1109/JSAC.2022.3155504) assigns **10 Monte Carlo trials to RBP-PMBM** and **1,000 per EK method** in [Section VII-B](https://research.chalmers.se/publication/529031/file/529031_Fulltext.pdf#page=12). The main comparison covers the four PMB and PMBM methods. EK-PHD was outside this experiment.
 
@@ -70,18 +72,18 @@ From the repository root with the documented Python 3.12 environment and optiona
 ```bash
 source .venv/bin/activate
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
-python -m Replication.run --scenario joint --family rbp gnn cap10 --jobs 10
-python -m Replication.run --scenario joint --family ek --jobs 12
-python -m Replication.run --scenario isolated --jobs 6
-python -m Replication.run --scenario fixed --family rbp ek --jobs 8
-python -m Replication.run --scenario source --family rbp --jobs 8
-python -m Replication.replay --jobs 4
-taskset --cpu-list 10 python -m Replication.timing
-python -m Replication.verify --jobs 8
-python -m Replication.report
-python -m pytest -q Replication tests
+python -m Experiment.run --scenario joint --family rbp gnn cap10 --jobs 10
+python -m Experiment.run --scenario joint --family ek --jobs 12
+python -m Experiment.run --scenario isolated --jobs 6
+python -m Experiment.run --scenario fixed --family rbp ek --jobs 8
+python -m Experiment.run --scenario source --family rbp --jobs 8
+python -m Experiment.replay --jobs 4
+taskset --cpu-list 10 python -m Experiment.timing
+python -m Experiment.verify --jobs 8
+python -m Experiment.report
+python -m pytest -q Experiment tests
 ```
 
 Choose an available CPU on other hosts. [timing.py](timing.py) measures one warmed serial pass for each particle filter and three for each EK variant on the same first trial. It verifies the timed trajectories and map scores against the batch records. Each step includes map readout. It excludes simulation, scoring, file access and startup. Table II used MATLAB on a different processor and specified prediction and update. On the matched 40-step input, RBP-PMBM took 698.91 ms per step and EK-PMBM took 13.10 ms. The local ratio was 53.35× versus the 1,715× ratio implied by the published PMBM totals. The separate comparison against EK-PMB at γ = 10 gives 87.71× locally versus about 4,991× in Table II. These results depend on the machine, algorithms and timer boundaries. Times from concurrent jobs are retained separately in summary.csv.
 
-Trial i uses simulation seed 529031 + i and, for the particle methods, filter seed 7100 + i. Each NPZ file provides column names, seeds, input fingerprints and per-step arrays. `python -m Replication.verify` regenerates inputs and checks pose errors, counts and score bounds. The scorer averages per-trial RMSEs. Mean GOSPA uses the full set of four true objects per type at every update. The paired intervals use Student's t over trial differences. Runtime varies by machine.
+Trial i uses simulation seed 529031 + i and, for the particle methods, filter seed 7100 + i. Each NPZ file provides column names, seeds, input fingerprints and per-step arrays. `python -m Experiment.verify` regenerates inputs and checks pose errors, counts and score bounds. The scorer averages per-trial RMSEs. Mean GOSPA uses the full set of four true objects per type at every update. The paired intervals use Student's t over trial differences. Runtime varies by machine.

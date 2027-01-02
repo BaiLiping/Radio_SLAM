@@ -1,6 +1,7 @@
 """Audit all generated inputs, old/new pairing and run identities before reporting."""
 
 import argparse
+import hashlib
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
@@ -20,7 +21,8 @@ def _verify_one(i):
     original, old_truth = simulate(seed, "joint")
     scans, truth = load_trial(i)
     audit = []
-    regenerated, ref = generate(seed, audit=audit)
+    signals = hashlib.sha256()
+    regenerated, ref = generate(seed, audit=audit, signal_digest=signals)
     digest = fingerprint(scans)
     assert digest == fingerprint(regenerated)
     states = np.stack(list(truth.states.values()))
@@ -37,7 +39,7 @@ def _verify_one(i):
         assert len(a.measurements) == len(b.measurements) == info[1] + info[2]
         # Clutter realizations must match in their original shuffled positions.
         assert np.all(a.measurements == b.measurements, axis=1).sum() == info[2]
-    return fingerprint(original), digest, max_diff, audit
+    return fingerprint(original), digest, signals.hexdigest(), max_diff, audit
 
 
 def verify(jobs, inputs_only=False):
@@ -48,12 +50,13 @@ def verify(jobs, inputs_only=False):
     maximum = 0.0
     with ProcessPoolExecutor(jobs) as pool:
         cases = pool.map(_verify_one, range(1, TRIALS + 1), chunksize=4)
-        inputs = []
-        for i, (old, digest, diff, audit) in enumerate(cases):
+        inputs, signals = [], []
+        for i, (old, digest, signal_hash, diff, audit) in enumerate(cases):
             maximum = max(maximum, diff)
             assert old == baseline[i]
             np.testing.assert_allclose(audit, expected[i], rtol=1e-10, atol=1e-11)
             inputs.append(digest)
+            signals.append(signal_hash)
     print(
         f"Verified {TRIALS} archived and regenerated trajectories. Max pose difference {maximum:.3g}"
     )
@@ -65,6 +68,18 @@ def verify(jobs, inputs_only=False):
         np.testing.assert_array_equal(inputs, f["inputs"])
     with np.load(DATA / "truth.npz") as f:
         truth = f["states"]
+    direct = DATA / "direct" / "estimates.npz"
+    if direct.exists():
+        with np.load(direct) as f:
+            np.testing.assert_array_equal(f["seeds"], BASE + np.arange(1, TRIALS + 1))
+            np.testing.assert_array_equal(f["signal_sha256"], signals)
+            delta = f["states"] - truth
+            assert np.isfinite(delta).all() and (delta[..., 2] == 0).all()
+            error = np.sqrt(np.mean(np.sum(delta[..., :3] ** 2, axis=2), axis=1))
+        trials = np.genfromtxt(direct.with_name("trials.csv"), delimiter=",", names=True)
+        np.testing.assert_array_equal(trials["seed"], BASE + np.arange(1, TRIALS + 1))
+        np.testing.assert_allclose(error, trials["position_rmse_m"], atol=1e-9, rtol=0)
+        print(f"Direct-SLAM | {len(signals)} pilot sequences and pose errors checked")
     for method, rows in results.items():
         delta = rows[:, :, :5] - truth[: len(rows)]
         errors = np.stack(

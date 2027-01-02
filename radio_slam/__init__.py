@@ -1,9 +1,11 @@
-"""Radio SLAM with RFS filters, BP, iSAM2 and standalone bundle adjustment."""
+"""Radio SLAM from path measurements or two-anchor baseband signals."""
 
 from .bundle import BundleAdjustment
+from .direct_slam import DirectConfig, DirectResult, DirectSLAM
 from .model import (
     BP_FILTERS,
     FILTERS,
+    METHODS,
     PARTICLE_FILTERS,
     RFS_FILTERS,
     Config,
@@ -18,10 +20,14 @@ from .slam import RadioSLAM
 
 __all__ = [
     "FILTERS",
+    "METHODS",
     "BP_FILTERS",
     "PARTICLE_FILTERS",
     "RFS_FILTERS",
     "Config",
+    "DirectConfig",
+    "DirectResult",
+    "DirectSLAM",
     "Estimate",
     "Landmark",
     "Mode",

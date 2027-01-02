@@ -1,5 +1,10 @@
 # OFDM environment rerun
 
+The [Direct-SLAM experiment](DIRECT.md) uses each noisy complex grid directly.
+The path methods below use the channel estimates from the same grids.
+See the [nine-method comparison](outputs/waveform/direct/summary.csv)
+and [interactive player](outputs/waveform/playback.html).
+
 [Comparison report](outputs/waveform/report.pdf) · [Accuracy](outputs/waveform/summary.csv) · [Paired changes](outputs/waveform/environment_change.csv) · [Step means](outputs/waveform/curves.csv) · [Individual trials](outputs/waveform/trials.csv) · [Runtime](outputs/waveform/timing.csv)
 
 The question is whether changing the radio environment closes the gap to [Ge et al. (2022)](https://doi.org/10.1109/JSAC.2022.3155504). We changed observation generation and kept the estimators, priors, number of particles, hypotheses, thresholds, resampling, map readout and scoring fixed. The previous generator and results are preserved under [the joint experiment](README.md). The particle and EK methods use the public RFS engines. We also evaluate iSAM2 and standalone bundle adjustment on the same saved scans.
@@ -94,8 +99,8 @@ To replay and time BA alone on the saved scans, activate the environment
 and set the thread limits below, then run
 
 ```bash
-python -m Replication.graph_trials --method ba --jobs 8
-taskset --cpu-list 10 python -m Replication.time_graphs --method ba
+python -m Experiment.graph_trials --method ba --jobs 8
+taskset --cpu-list 10 python -m Experiment.time_graphs --method ba
 ```
 
 ## Replay or regenerate
@@ -105,16 +110,16 @@ From the repository root in the tested Python 3.12 environment, use the followin
 ```bash
 source .venv/bin/activate
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
-python -m Replication.environment --jobs 10
-python -m Replication.run --scenario waveform --family rbp gnn cap10 --jobs 10
-python -m Replication.run --scenario waveform --family ek --jobs 12
-taskset --cpu-list 10 python -m Replication.timing --scenario waveform
-python -m Replication.graph_trials --method isam2 --jobs 11
-python -m Replication.graph_trials --method ba --jobs 8
-taskset --cpu-list 10 python -m Replication.time_graphs
-python -m Replication.verify_waveform --jobs 6
-python -m Replication.wave_report
-python -m pytest -q Replication tests
+python -m Experiment.environment --jobs 10
+python -m Experiment.run --scenario waveform --family rbp gnn cap10 --jobs 10
+python -m Experiment.run --scenario waveform --family ek --jobs 12
+taskset --cpu-list 10 python -m Experiment.timing --scenario waveform
+python -m Experiment.graph_trials --method isam2 --jobs 11
+python -m Experiment.graph_trials --method ba --jobs 8
+taskset --cpu-list 10 python -m Experiment.time_graphs
+python -m Experiment.verify_waveform --jobs 6
+python -m Experiment.wave_report
+python -m pytest -q Experiment tests
 ```
 
 Choose an available CPU on other systems. Batch workers process distinct trials. Timing uses one core after the batch jobs finish. The particle cases replay once each and the three EK cases replay three times each. The recorded step includes readout and any resampling. Input generation, scoring, warm-up and I/O are excluded. Results are hardware-dependent. The paper timed MATLAB on another CPU.
@@ -150,8 +155,8 @@ A count error of one alone contributes 200 m² to squared GOSPA. The [final map 
 To reproduce the diagnostic replays from the repository root with the same environment variables as above, run
 
 ```bash
-python -m Replication.particle_diagnostic --jobs 10 --modes baseline 4R
-python -m Replication.particle_diagnostic --jobs 5 --modes guided
-python -m Replication.ek_diagnostic
-python -m Replication.explain
+python -m Experiment.particle_diagnostic --jobs 10 --modes baseline 4R
+python -m Experiment.particle_diagnostic --jobs 5 --modes guided
+python -m Experiment.ek_diagnostic
+python -m Experiment.explain
 ```

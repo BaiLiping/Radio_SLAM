@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio SLAM · 28 GHz OFDM experiment</title>
+<style>
+:root{color-scheme:dark;--base:#07293d;--ink:#e7f4fa;--mint:#7fefdf;--line:#386073}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--ink);font:16px Lato,system-ui,sans-serif}
+main{width:min(100%,max(900px,calc((100svh - 160px) * 1.7778)),1920px);margin:auto}
+canvas{display:block;width:100%;height:auto}
+#detail{display:none}
+nav,.transport,.switches{display:flex;gap:10px;align-items:center}
+nav{flex-wrap:wrap;padding:6px 1.25% 0}
+.transport{flex:1 1 36%;min-width:320px}
+button,select{cursor:pointer;background:#11384c;color:var(--ink);border:1px solid var(--line);border-radius:8px;font:inherit;padding:9px 11px;min-height:43px}
+button:hover:enabled,select:hover{border-color:var(--mint)}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+#play{color:#052539;background:var(--mint);font-weight:bold;min-width:86px}
+input{accent-color:var(--mint);cursor:pointer}
+input[type=range]{width:100%;min-width:50px}
+label{display:flex;align-items:center;gap:7px;white-space:nowrap}
+#meta{display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;margin:16px 1.25%;color:#accbd9;font-size:14px;line-height:1.55}
+#status{font-variant-numeric:tabular-nums;color:#d4e5ed}
+@media(max-width:850px){
+ main{max-width:620px;display:flex;flex-direction:column}
+ #detail{display:block;order:2}
+ #meta{order:3}
+ nav{padding:10px;gap:7px}
+ #method{flex:1 1 50%;min-width:0}
+ .transport{order:5;flex:1 0 100%;min-width:0}
+ .switches{margin-left:auto}
+ #meta{padding:0 10px 14px;margin:6px 0}
+ select,button{padding:7px;font-size:15px}
+}
+</style>
+</head>
+<body>
+<main>
+<canvas id="scene" width="1920" height="1080" role="img" aria-label="Top view of the receiver and its estimated map, with position errors by frame"></canvas>
+<canvas id="detail" width="960" height="980" role="img" aria-label="Position errors and comparison with two other methods"></canvas>
+<nav aria-label="Playback controls">
+  <select id="method" aria-label="Method"></select>
+  <select id="lap" aria-label="Lap"></select>
+  <div class="transport">
+    <button id="prev" aria-label="Previous frame">◀</button>
+    <button id="play">Play</button>
+    <button id="next" aria-label="Next frame">▶</button>
+    <input id="seek" type="range" min="1" max="40" value="1" aria-label="Seek to frame">
+    <select id="frame" aria-label="Frame"></select>
+  </div>
+  <select id="speed" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  <div class="switches"><label><input id="walls" type="checkbox" checked>Walls</label><label><input id="rays" type="checkbox" checked>Paths</label></div>
+</nav>
+<div id="meta"><span id="status"></span><label><input id="pin" type="checkbox">Compare with Direct-SLAM and iSAM2</label><span>Space to play or pause · ← → to step · Select a row to change the map</span></div>
+</main>
+<script>
+"use strict";
+const D = /*DATA*/null;
+const $ = id=>document.getElementById(id);
+const view=document.createElement("canvas");
+view.width=1920; view.height=1080;
+const c=view.getContext("2d",{alpha:false});
+const mobile=matchMedia("(max-width:850px)");
+const navy="#07293d",panel="#103448",plot="#061f2f",edge="#355b6e",grid="#254354",
+      mint="#7ceede",white="#e6f4fb",gray="#b0cbd9",blue="#8fd3ff",lilac="#d4aeff",coral="#ff8d70";
+const sans="Lato, Arial, sans-serif",mono="'DejaVu Sans Mono',monospace";
+const pad=n=>String(n).padStart(2,"0");
+const methods=D.names, length=D.laps[0].truth.length;
+let which=0,lap=0,k=0,running=false,timer=null,comparison=2;
+const errs=D.laps.map(l=>l.tracks.map(track=>track.map((f,i)=>{
+  const t=l.truth[i]; return Math.hypot(f.pose[0]-t[0], f.pose[1]-t[1], f.pose[2]-t[2]);
+})));
+const panels=["Receiver and map","Extended Kalman filters","Particle and hypothesis filters","Additional path filters"];
+const groups=panels.map(label=>{const el=document.createElement("optgroup");el.label=label;$("method").append(el);return el;});
+methods.forEach((name,i)=>groups[Math.floor(i/3)].append(new Option(name,i)));
+D.laps.forEach((l,i)=>$("lap").add(new Option("Lap "+(i+1),i)));
+for(let i=1;i<=length;i++)$("frame").add(new Option(pad(i),i));
+function box(x,y,w,h,fill,border=null,round=0){
+  c.beginPath();c.roundRect(x,y,w,h,round);c.fillStyle=fill;c.fill();
+  if(border){c.strokeStyle=border;c.lineWidth=1.5;c.stroke();}
+}
+function text(value,x,y,size,color=white,weight=400,align="left",face=sans){
+  c.fillStyle=color;c.font=weight+" "+size+"px "+face;
+  c.textAlign=align;c.textBaseline="middle";c.fillText(value,x,y);
+}
+function line(points,color,width=2,dash=[]){
+  c.beginPath();c.strokeStyle=color;c.lineWidth=width;c.setLineDash(dash);
+  points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.stroke();c.setLineDash([]);
+}
+function mark(type,x,y,r,color){
+  c.save();c.translate(x,y);c.lineWidth=3;c.strokeStyle=navy;c.fillStyle=color;
+  if(type==="diamond")c.rotate(Math.PI/4);
+  c.beginPath();
+  if(type==="triangle"){c.moveTo(0,-r*1.25);c.lineTo(r,r*.85);c.lineTo(-r,r*.85);c.closePath();}
+  else if(type==="square"||type==="diamond"||type==="va")c.rect(-r,-r,2*r,2*r);
+  else c.arc(0,0,r,0,Math.PI*2);
+  if(type==="ring"||type==="va"){c.strokeStyle=color;c.lineWidth=type==="ring"?4:3;c.stroke();}
+  else{c.fill();c.lineWidth=2;c.stroke();}
+  c.restore();
+}
+function header(){
+  c.save(); c.shadowColor=mint; c.shadowBlur=15; mark("dot",58,56,10,mint);c.restore();
+  const title=methods[which];
+  text(title,88,56,38,mint,700);
+  let split=88+c.measureText(title).width+29;
+  line([[split,33],[split,78]],"#6d97a7");
+  text("28 GHz OFDM experiment",split+29,56,37,white,700);
+  text(which===0?"RAW PILOTS":which===2?"OFFLINE  /  PATHS":"ONLINE  /  PATHS",1455,55,18,gray,500,"right",mono);
+  text("LAP   "+pad(lap+1)+"  /  "+pad(D.laps.length),1872,44,21,mint,600,"right",mono);
+  D.laps.forEach((_,i)=>box(1590+i*97,79,89,5,lap===i?mint:edge));
+}
+function mapPanel(l,f){
+  box(23,112,932,948,panel,edge,30);
+  const x0=118,y0=183,w=755, mid=[x0+w/2,y0+w/2];
+  const bs=D.bs, p=f.pose, truth=l.truth[k];
+  const entries=[["ring",mint,"Truth"],["diamond",coral,"Receiver"],["triangle",blue,"Station"],["va",blue,"Virtual anchor"],["circle",lilac,"Scatterer"],["wall","#90a9b5","True wall"]];
+  let left=60;
+  for(const [type,color,label] of entries){
+    if(type==="wall")line([[left-5,151],[left+15,151]],color,4);
+    else mark(type,left,151,type==="ring"?9:7,color);
+    text(label,left+(type==="wall"?26:17),151,20);
+    left+=c.measureText(label).width+51;
+  }
+  const track=l.tracks[which];
+  const limit=limits[lap], scale=w/(2*limit);
+  const project=q=>[mid[0]+scale*q[0],mid[1]-scale*q[1]];
+  box(x0,y0,w,w,plot,edge);
+  const tick=limit<=280?50:Math.ceil(limit/250)*50;
+  for(let n=-Math.floor(limit/tick)*tick;n<=limit;n+=tick){
+    const [x,y]=project([n,n]);
+    line([[x,y0],[x,y0+w]],grid,1.3);line([[x0,y],[x0+w,y]],grid,1.3);
+    text(n,x,y0+w+23,20,gray,400,"center");text(n,x0-12,y,20,gray,400,"right");
+  }
+  text("x (m)",mid[0],998,20,gray,400,"center");
+  c.save();c.translate(43,mid[1]);c.rotate(-Math.PI/2);text("y (m)",0,0,20,gray,400,"center");c.restore();
+  c.save(); c.beginPath();c.rect(x0,y0,w,w);c.clip();
+  const world=(points,...style)=>line(points.map(project),...style);
+  if($("walls").checked){
+    const [east,west,north,south]=D.walls;
+    const a=project([west[0],north[1]]),b=project([east[0],south[1]]);
+    box(a[0],a[1],b[0]-a[0],b[1]-a[1],"#90a9b51a");
+    c.strokeStyle="#8ca7b6";c.lineWidth=5;c.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);
+  }
+  world(l.truth.slice(0,k+1),mint,3,[9,8]);
+  world(track.slice(0,k+1).map(r=>r.pose),coral+"bb",2.4);
+  if($("rays").checked)world([bs,p],mint,2.4,[3,6]);
+  for(const v of f.va){
+    // The bisector plane meets the ground at the dashed line. Intersect
+    // the receiver-to-image segment with the full 3D plane for the bounce.
+    const n=bs.map((x,j)=>v[j]-x), m=bs.map((x,j)=>(x+v[j])/2);
+    const dot=(a,b)=>a.reduce((s,x,j)=>s+x*b[j],0);
+    const h=Math.hypot(n[0],n[1]),d=dot(n,m);
+    if(h>1e-8 && $("walls").checked){
+      const t=3*limit/h;
+      world([-t,t].map(s=>[n[0]*d/(h*h)-n[1]*s,n[1]*d/(h*h)+n[0]*s]),blue,2.3,[8,6]);
+    }
+    const a=bs.map((_,j)=>v[j]-p[j]),u=(d-dot(n,p))/dot(n,a);
+    if(u>0&&u<1&&$("rays").checked)world([bs,a.map((x,j)=>p[j]+u*x),p],blue,2.4,[3,6]);
+    mark("va",...project(v),7.4,blue);
+  }
+  for(const s of f.sp){
+    if($("rays").checked && Math.hypot(...bs.map((_,j)=>s[j]-p[j]))<=50)world([bs,s,p],lilac,2.2,[3,6]);
+    mark("circle",...project(s),6,lilac);
+  }
+  mark("triangle",...project(bs),11,blue); text("BS",mid[0]+14,mid[1]-14,18,blue,700);
+  const [x,y]=project(p);
+  line([[x,y],[x+24*Math.cos(p[3]),y-24*Math.sin(p[3])]],coral,3.8);
+  mark("diamond",x,y,8.5,coral);mark("ring",...project(truth),14,mint);
+  c.restore();
+  text("Dashed walls   /   Dotted model paths   /   Top view in metres",488,1032,19,gray,400,"center");
+}
+function compared(){
+  const base=3*Math.floor(which/3);
+  return $("pin").checked?[0,1,comparison]:[base,base+1,base+2];
+}
+function statsPanel(l,f){
+  box(978,112,919,948,panel,edge,30);
+  const order=compared();
+  const other=order.filter(i=>i!==which);
+  function color(i){return i===which?coral:i===other[0]?blue:lilac}
+  function symbol(i){return i===which?"diamond":i===other[0]?"dot":"square"}
+  const errors=errs[lap],max=Math.max(...order.map(i=>Math.max(...errors[i])));
+  const step=Math.pow(10,Math.floor(Math.log10(Math.max(.001,max)/4)));
+  const unit=Math.ceil(max/4/step*2)/2*step, ceiling=unit*4;
+  const dp=unit<.1?3:2;
+  for(const [x,title,value] of [[1020,"FRAME",pad(k+1)+" / "+length],[1263,"VIRTUAL ANCHORS",f.va.length],[1532,"SCATTERERS",which===0?"—":f.sp.length]]){
+    text(title,x,177,20,gray,500,"left",mono);text(value,x,235,37,white,500,"left",mono);
+  }
+  text("x, y error  ±"+Number(ceiling.toFixed(3))+" m",1852,151,18,gray,400,"right");
+  box(1742,174,110,110,plot,edge);
+  line([[1742,229],[1852,229]],"#668492",1);line([[1797,174],[1797,284]],"#668492",1);
+  for(const i of [...other,which]){
+    const p=l.tracks[i][k].pose,q=l.truth[k];
+    mark(symbol(i),1797+50*(p[0]-q[0])/ceiling,229-50*(p[1]-q[1])/ceiling,5,color(i));
+  }
+  box(1020,297,834,6,edge);box(1020,297,834*(k+1)/length,6,mint);
+  text("Position error (m)",1020,355,28,white,700);
+  text("Seed "+l.seed+"    /    "+((k+1)*D.dt).toFixed(1)+" s",1850,355,20,gray,400,"right",mono);
+  const x0=1096,y0=397,w=746,h=292;
+  const X=j=>x0+7+(w-14)*j/(length-1), Y=e=>y0+h-7-(h-14)*e/ceiling;
+  box(x0,y0,w,h,plot,edge);
+  for(let n=0;n<=4;n++){
+    const y=Y(n*unit);
+    line([[x0,y],[x0+w,y]],grid,1.5);
+    text((n*unit).toFixed(dp),x0-12,y,19,gray,400,"right");
+  }
+  for(const j of [1,5,10,15,20,25,30,35,40]){
+    const x=X(j-1);line([[x,y0],[x,y0+h]],grid,1.5);
+    text(j,x,y0+h+19,19,gray,400,"center");
+  }
+  text("Frame",x0+w/2,745,19,gray,400,"center");
+  line([[X(k),y0],[X(k),y0+h]],gray,1.7,[3,4]);
+  for(const i of [...other,which]){
+    const path=errors[i].slice(0,k+1).map((v,j)=>[X(j),Y(v)]);
+    line(path,color(i),i===which?3.7:3,i===other[1]?[8,4]:[]);
+    mark(symbol(i),...path.at(-1),6,color(i));
+  }
+  text("METHOD",1020,804,20,gray,500,"left",mono);
+  text("CURRENT (m)",1555,804,20,gray,500,"right",mono);
+  text("MEAN TO DATE (m)",1852,804,20,gray,500,"right",mono);
+  for(let row=0;row<3;row++){
+    const i=order[row],y=856+65*row;
+    if(i===which)box(1007,y-31,860,62,"#174053",null,6);
+    line([[1020,y-32],[1852,y-32]],edge,1.35);
+    mark(symbol(i),1033,y,8,color(i));
+    text(methods[i],1057,y,23,i===which?white:"#d5e5ee",i===which?700:500);
+    text(errors[i][k].toFixed(3),1555,y,23,color(i),600,"right",mono);
+    const mean=errors[i].slice(0,k+1).reduce((a,b)=>a+b,0)/(k+1);
+    text(mean.toFixed(3),1852,y,23,white,500,"right",mono);
+  }
+  line([[1020,1019],[1852,1019]],edge,1.4);
+}
+function draw(){
+  const l=D.laps[lap],f=l.tracks[which][k];
+  c.lineJoin="round";c.lineCap="round";
+  box(0,0,1920,1080,navy);header();mapPanel(l,f);statsPanel(l,f);
+  const a=$("scene"),b=$("detail");
+  if(mobile.matches){
+    if(a.width!==960)a.width=960;
+    const ctx=a.getContext("2d");
+    ctx.drawImage(view,0,0,960,1080,0,0,960,1080);
+    ctx.fillStyle=navy;ctx.fillRect(0,0,960,108);
+    c.font="700 38px "+sans;
+    const headerWidth=100+Math.ceil(c.measureText(methods[which]).width);
+    ctx.drawImage(view,0,0,headerWidth,105,0,0,headerWidth,105);
+    ctx.drawImage(view,1560,0,360,105,584,0,360,105);
+    b.getContext("2d").drawImage(view,960,100,960,980,0,0,960,980);
+  }else{
+    if(a.width!==1920)a.width=1920;
+    a.getContext("2d").drawImage(view,0,0);
+  }
+  $("method").value=which;$("lap").value=lap;$("frame").value=k+1;$("seek").value=k+1;
+  $("prev").disabled=k===0;$("next").disabled=k===length-1;
+  $("status").textContent=methods[which]+"  ·  Lap "+(lap+1)+"  ·  Frame "+(k+1)+"  ·  Error "+errs[lap][which][k].toFixed(3)+" m  ·  Clock "+f.pose[4].toFixed(2)+" m";
+  $("scene").setAttribute("aria-label",$("status").textContent);
+}
+function persist(){
+  const params=new URLSearchParams({frame:k+1,lap:lap+1,method:D.keys[which]});
+  if($("pin").checked)params.set("compare",D.keys[comparison]);
+  history.replaceState(null,"","#"+params);
+}
+function pause(){
+  clearTimeout(timer);running=false;$("play").textContent="Play";persist();
+}
+function go(i){k=Math.max(0,Math.min(length-1,i));pause();draw();}
+function tick(){
+  timer=setTimeout(()=>{
+    if(k===length-1){pause();return}
+    k++;draw();tick();
+  },D.dt*1000/Number($("speed").value));
+}
+function toggle(){
+  if(running){pause();return}
+  if(k===length-1)k=0;
+  running=true;$("play").textContent="Pause";draw();tick();
+}
+function choose(i){which=i;if(i>1)comparison=i;draw();persist();}
+$("pin").onchange=()=>{draw();persist()};
+$("play").onclick=toggle;
+$("prev").onclick=()=>go(k-1);$("next").onclick=()=>go(k+1);
+$("seek").oninput=e=>go(+e.target.value-1);$("frame").onchange=e=>go(+e.target.value-1);
+$("lap").onchange=e=>{lap=+e.target.value;go(k)};
+$("method").onchange=e=>choose(+e.target.value);
+$("walls").onchange=$("rays").onchange=draw;
+for(const el of [$("scene"),$("detail")]){
+  function hit(e){
+    const r=el.getBoundingClientRect();
+    const x=(e.clientX-r.left)*el.width/r.width+(el===$("detail")?960:0);
+    const y=(e.clientY-r.top)*el.height/r.height+(el===$("detail")?100:0);
+    return x>=1007&&x<=1867&&y>=824&&y<1019?Math.floor((y-824)/65):-1;
+  }
+  el.onpointermove=e=>el.style.cursor=hit(e)>=0?"pointer":"default";
+  el.onclick=e=>{const row=hit(e);if(row>=0)choose(compared()[row])};
+}
+document.addEventListener("keydown",e=>{
+  if(e.target.matches("input,select") || (e.target.matches("button")&&e.key===" "))return;
+  if(![" ","ArrowRight","ArrowLeft","Home","End","PageUp","PageDown"].includes(e.key))return;
+  e.preventDefault();
+  if(e.key===" ")toggle();
+  else if(e.key.startsWith("Page")){lap=(lap+(e.key==="PageUp"?-1:1)+D.laps.length)%D.laps.length;go(k)}
+  else go(e.key==="Home"?0:e.key==="End"?length-1:k+(e.key==="ArrowLeft"?-1:1));
+});
+function fromLink(){
+  const q=new URLSearchParams(location.hash.slice(1));
+  which=Math.max(0,D.keys.indexOf(q.get("method")));
+  $("pin").checked=q.has("compare");
+  comparison=which>1?which:Math.max(2,D.keys.indexOf(q.get("compare")));
+  lap=Math.min(D.laps.length-1,Math.max(0,(parseInt(q.get("lap"))||1)-1));
+  k=Math.min(length-1,Math.max(0,(parseInt(q.get("frame"))||1)-1));
+  draw();
+}
+window.addEventListener("hashchange",fromLink);
+mobile.addEventListener("change",draw);
+// Use a single world scale across every method and frame in a lap.
+const limits=D.laps.map(l=>{
+  const extent=l.tracks.flatMap(track=>track.flatMap(f=>[f.pose,...f.va,...f.sp]))
+    .reduce((a,p)=>Math.max(a,Math.abs(p[0]),Math.abs(p[1])),0);
+  return Math.max(240,Math.ceil((extent+8)/40)*40);
+});
+window.exportFrame=(method,trial,frame)=>{
+  which=method;lap=trial;k=frame;draw();return view.toDataURL("image/png").split(",")[1];
+};
+fromLink();
+</script>
+</body>
+</html>

@@ -1,7 +1,10 @@
 # Radio SLAM
 
-Track a receiver and map virtual anchors and scattering points from unordered
-radio paths. The [60 GHz indoor experiment](#compare-the-60-ghz-indoor-survey)
+[Watch all 12 methods](Experiment/outputs/waveform/Radio-SLAM.mp4) · [Download the offline player](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/Experiment/outputs/waveform/playback.html) · [Download all 12 videos and the player](https://github.com/BaiLiping/Radio_SLAM/raw/refs/heads/main/Experiment/outputs/waveform/Radio-SLAM-demos.zip) · [Compare results](Experiment/outputs/waveform/direct/summary.csv)
+
+Track a receiver and map virtual anchors from complex radio signals or
+unordered path measurements. The path methods also map scattering points.
+The [60 GHz indoor experiment](#compare-the-60-ghz-indoor-survey)
 uses **2D positions, yaw and a synchronized clock**. The synthetic lap uses
 3D geometry with elevation observations and an uncertain starting pose.
 
@@ -14,7 +17,7 @@ source can claim at most one path. Misses, new landmarks and clutter are
 allowed. The two methods predict poses and landmarks independently, so
 their assignments can differ.
 
-All methods use [Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0)
+The path methods use [Bayesian Filter](https://github.com/BaiLiping/Bayesian_Filter/tree/v0.1.0)
 for Gaussian states, sensor geometry and scoring. The particle methods use [RFS_Filters](https://github.com/BaiLiping/RFS_Filters)
 and [BP_Filters](https://github.com/BaiLiping/BP_Filters) implementations.
 We integrated these public filters independently of the original paper authors.
@@ -25,15 +28,21 @@ We integrated these public filters independently of the original paper authors.
 | --- | --- | --- |
 | [`isam2`](radio_slam/isam2/smoother.py) (default) | GTSAM 4.3 | Use GNN and update the trajectory and map incrementally. |
 | [`ba`](radio_slam/bundle.py) (offline) | GTSAM 4.3 | Use GNN and jointly fit all poses and landmarks with batch Levenberg–Marquardt. |
+| [`direct-slam`](#run-direct-slam) (optional) | [UCSD Direct-SLAM](https://github.com/meyer-ucsd/CodeReleases/tree/main/Direct-SLAM) | Update the receiver and virtual anchors directly from complex baseband signals. |
 | [`pmbm`](radio_slam/pmbm_slam/filter.py) | RFS_Filters | Score each receiver particle using up to `max_hypotheses` joint assignment hypotheses (12 in the demo). |
 | [`gnn-pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Keep one highest-weight joint hypothesis per receiver particle. |
 | [`pmb`](radio_slam/pmbm_slam/association.py) | RFS_Filters | Solve a separate association graph and keep a multi-Bernoulli map for each receiver particle. |
 | [`bp-ekf`](radio_slam/bp_slam/filter.py) | BP_Filters | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
 | [`bp-pf`](radio_slam/bp_slam/filter.py) | BP_Filters | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
 
-## Ge et al. (2022) replication on our code
+## OFDM experiment with the Ge et al. (2022) scenario
 
-[Compare all eight methods by frame](Replication/outputs/waveform/frame-results.md) · [OFDM environment and assumptions](Replication/WAVEFORM.md) · [Rerun report](Replication/outputs/waveform/report.pdf) · [Failure analysis](Replication/outputs/waveform/diagnosis.pdf) · [Accuracy](Replication/outputs/waveform/summary.csv) · [Timing](Replication/outputs/waveform/timing.csv)
+[Direct-SLAM experiment](Experiment/DIRECT.md) · [All nine methods by frame](Experiment/outputs/waveform/direct/frames.csv) · [Eight path methods](Experiment/outputs/waveform/frame-results.md) · [OFDM environment](Experiment/WAVEFORM.md) · [Path experiment report](Experiment/outputs/waveform/report.pdf) · [Failure analysis](Experiment/outputs/waveform/diagnosis.pdf)
+
+The [video](Experiment/outputs/waveform/Radio-SLAM.mp4) follows the first
+40-frame lap with one chapter per method. Save the [interactive player](Experiment/outputs/waveform/playback.html)
+and open it locally to switch methods at the same frame on any of three laps.
+It also includes BP-EKF, BP-PF and PMB as additional demonstrations.
 
 **How our simulation differs.** Our reading of [Equations 3–4](https://research.chalmers.se/publication/529031/file/529031_Fulltext.pdf#page=4)
 and [Section VII-A](https://research.chalmers.se/publication/529031/file/529031_Fulltext.pdf#page=11)
@@ -43,11 +52,15 @@ added Gaussian noise to the delay and angles using a covariance derived
 from the channel Fisher information matrix, with clutter generated separately.
 The paper does not say whether they synthesized noisy OFDM pilot samples.
 
-[Our simulator](Replication/waveform.py) explicitly generates a noisy 28 GHz
+[Our simulator](Experiment/waveform.py) explicitly generates a noisy 28 GHz
 OFDM pilot grid. It uses the same noise realization across paths to compute
 delay and angle errors around the simulated rays. Detection and clutter are
-sampled separately. The SLAM filters receive unlabelled path estimates and
-their uncertainties, along with the prior and motion controls.
+sampled separately. The eight path methods receive those unlabelled path
+estimates and uncertainties. Our [Direct-SLAM adaptation](Experiment/direct_slam.py)
+receives the noisy 64 × 16 × 16 complex grid before channel estimation.
+All methods use the same receiver prior and motion controls. Only the path
+methods see the simulated missed detections and false alarms. Direct-SLAM
+uses the vertical-wall model and estimates virtual anchors only.
 
 | Method | Trials | Mean position RMSE (m) | Mean time per online step (ms) |
 | --- | ---: | ---: | ---: |
@@ -58,12 +71,15 @@ their uncertainties, along with the prior and motion controls.
 | RBP-PMBM, up to 10 hypotheses | 10 | 0.816 | 742.71 |
 | RBP-PMBM, up to 20 hypotheses | 10 | 0.816 | 758.08 |
 | iSAM2 online | 1,000 | 0.145 | 30.80 |
+| [Direct-SLAM on OFDM pilots](Experiment/outputs/waveform/direct/trials.csv) | 1,000 | 0.123 | [13.85](Experiment/outputs/waveform/direct/timing.csv) |
 | Standalone bundle adjustment (offline) | 1,000 | 0.069 | — |
 
 We computed position RMSE over 40 steps per trial and averaged across
-trials. The particle methods used 2,000 particles with the same ten seeds.
+trials. GNN-PMB and RBP-PMBM used 2,000 particles with the same ten seeds.
 Hypothesis limits apply per particle. We measured runtime separately on one
 CPU core using the first 40-scan trajectory, including map readout.
+The [matched comparison](Experiment/outputs/waveform/direct/summary.csv)
+also reports every method on just those ten seeds.
 
 **Online iSAM2 and standalone bundle adjustment (BA)** used the same
 40,000 scans. Each method ran GNN independently. BA used the
@@ -73,10 +89,10 @@ for BA. By frame 40, it was 0.068 m for iSAM2 and 0.075 m for BA.
 Both final landmark counts were correct on 32 laps for iSAM2 and 30 for BA.
 Three BA runs reached the 50-iteration limit and remain in the averages.
 
-[Results and configuration](Replication/WAVEFORM.md#isam2-and-offline-bundle-adjustment)
-· [Per-trial results](Replication/outputs/waveform/graph_trials.csv)
-· [iSAM2 timing](Replication/outputs/waveform/isam2_timing.csv)
-· [BA timing](Replication/outputs/waveform/ba_timing.csv)
+[Results and configuration](Experiment/WAVEFORM.md#isam2-and-offline-bundle-adjustment)
+· [Per-trial results](Experiment/outputs/waveform/graph_trials.csv)
+· [iSAM2 timing](Experiment/outputs/waveform/isam2_timing.csv)
+· [BA timing](Experiment/outputs/waveform/ba_timing.csv)
 
 We retained all trials. For EK-PMBM, the ten highest RMSEs accounted for
 about 40% of the sum across 1,000 trials.
@@ -84,9 +100,39 @@ about 40% of the sum across 1,000 trials.
 The exact pilot weights, receiver combining and merge convention were
 unavailable. The public particle method retains Gaussian spatial priors and
 linearized landmark updates. The EK variants use a radio adapter and the
-public RFS engines. See the [implementation audit](Replication/README.md#public-code-used).
+public RFS engines. See the [implementation audit](Experiment/README.md#public-code-used).
 
-![The physical scene and an example 64-tone received signal](Replication/outputs/waveform/environment.png)
+![The physical scene and an example 64-tone received signal](Experiment/outputs/waveform/environment.png)
+
+## Run Direct-SLAM
+
+Install the optional [UCSD PyTorch package](https://github.com/meyer-ucsd/CodeReleases/tree/18435caf88446e7a9033a97dc42e98376d23ddd5/Direct-SLAM).
+From the repository root, run our single-station OFDM experiment on the
+first ten saved seeds with
+
+```bash
+python -m pip install -e ".[direct-slam]"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+python -m Experiment.direct_trials --trials 10 --jobs 4 --output results/direct-ofdm
+```
+
+For UCSD's original two-anchor example, use the same installation and run
+
+```bash
+radio-slam demo --filter direct-slam --frames 40 --trial 1 --bandwidth-mhz 300 \
+  --intensity-model B --output results/direct --plot
+radio-slam replay --config results/direct/config.json --signals results/direct/signals.npy \
+  --output results/direct-replay --plot
+```
+
+The example takes 1–679 steps, trial 1–100, bandwidth 300, 400 or 600 MHz
+and intensity model A, B or C. The first step initializes the receiver.
+Replay consumes only the saved configuration and a finite float32 I/Q array
+in sample, frame, physical anchor, I/Q order. The sample counts are 31, 41
+and 61 respectively. Each frame has two anchors and two I/Q components.
+See [signal inputs, output fields and assumptions](Experiment/DIRECT.md).
+The lap and indoor path comparisons require path scans, so they keep their
+existing method lists.
 
 ## Run iSAM2
 
@@ -253,7 +299,7 @@ landmark IDs never enter the filter.
 commits. To update an existing environment after pulling this checkout, run
 `python -m pip install --upgrade -e ".[dev,plot]"`.
 
-## Supply your own scans
+## Supply your own path scans
 
 The configuration JSON has two keys, `config` with [Config](radio_slam/model.py)
 settings and `filter_seed` with a nonnegative integer. Start from the demo's
@@ -309,7 +355,7 @@ For a single sensor observing range and bearing, the standalone RFS library
 also has [2D and 3D nonlinear models](https://github.com/BaiLiping/RFS_Filters/blob/d3385123b78e9f7b09f10db572a28b0ef04fa35b/README.md#track-from-range-and-bearing).
 The radio models here account for reflections and receiver clock bias.
 
-## Read the results
+## Read the path results
 
 | File | Contents |
 | --- | --- |
@@ -346,12 +392,12 @@ uses the incoming `to_track` messages.
 ## Development
 
 ```bash
-python -m pytest -q
+python -m pytest -q tests Experiment
 ruff check .
 ruff format --check .
 python -m build
 ```
 
-The [model assumptions](docs/method.md) include a single known station, static
+The [path model assumptions](docs/method.md) include a single known station, static
 landmarks, yaw-only orientation and single-bounce paths. The validation data
 are synthetic.
