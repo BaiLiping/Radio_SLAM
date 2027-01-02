@@ -35,8 +35,7 @@ We integrated these public filters independently of the original paper authors.
 | [`bp-ekf`](radio_slam/bp_slam/filter.py) | BP_Filters | Use one graph per scan and a shared map of Gaussian landmark beliefs. |
 | [`bp-pf`](radio_slam/bp_slam/filter.py) | BP_Filters | Use one graph per scan and a shared map with a separate particle cloud for each landmark type at each track. |
 
-## OFDM experiment with the Ge et al. (2022) scenario
-
+## OFDM experiment
 [Direct-SLAM experiment](Experiment/DIRECT.md) · [All nine methods by frame](Experiment/outputs/waveform/direct/frames.csv) · [Eight path methods](Experiment/outputs/waveform/frame-results.md) · [OFDM environment](Experiment/WAVEFORM.md) · [Path experiment report](Experiment/outputs/waveform/report.pdf) · [Failure analysis](Experiment/outputs/waveform/diagnosis.pdf)
 
 The [video](Experiment/outputs/waveform/Radio-SLAM.mp4) follows the first
